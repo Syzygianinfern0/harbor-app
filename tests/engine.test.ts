@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HarborEngine, validateCreate } from '../src/engine/engine';
-import { ControlParser, decodeOutput } from '../src/engine/control';
+import { ControlParser, decodeOutput, mouseModes } from '../src/engine/control';
 import { discoverHosts } from '../src/engine/hosts';
 import { CommandError, Transport, quote, validateHost } from '../src/engine/transport';
 import { killTestServer, useTestShell } from './helpers/tmux';
@@ -21,6 +21,13 @@ test('control parser preserves binary and split UTF-8, recognizes guarded comman
   for (const byte of data) parser.feed(Buffer.from([byte]));
   assert.equal(Buffer.concat(output).toString(), '你好\r\n');
   assert.deepEqual(responses, [{ ok: true, text: '%output this is command text' }, { ok: false, text: 'no such pane' }]);
+});
+test('reattach restores the pane mouse mode so wheel scrolling reaches full-screen apps', () => {
+  assert.equal(mouseModes([0, 0, 0, 0, 0]), '');
+  assert.equal(mouseModes([]), '', 'older tmux without mouse formats restores nothing');
+  assert.equal(mouseModes([1, 0, 0, 1, 0]), '\x1b[?1003h\x1b[?1006h', 'Codex: all-motion tracking with SGR coordinates');
+  assert.equal(mouseModes([1, 1, 0, 0, 0]), '\x1b[?1000h');
+  assert.equal(mouseModes([1, 0, 1, 0, 1]), '\x1b[?1002h\x1b[?1005h');
 });
 test('SSH discovery follows Include globs and skips wildcard and negated hosts', async () => {
   const home = await mkdtemp(path.join(tmpdir(), 'harbor-hosts-'));
@@ -98,6 +105,13 @@ for (const host of ['local', ...(process.env.HARBOR_TEST_SSH ? [process.env.HARB
     output = ''; engine.on('terminal', event => { if (event.type === 'data') output += Buffer.from(event.data, 'base64').toString(); });
     await engine.attach(session.id, 100, 28);
     await eventually(() => output.includes('SURVIVED_DETACH'), 'Background work must continue while the app is closed');
+    // A full-screen app's mouse mode must survive reattach, or xterm.js turns wheel ticks into arrow keys.
+    await engine.input(session.id, "printf '\\033[?1049h\\033[?1003h\\033[?1006h'; printf 'MOUSE_%s\\n' ON\r");
+    await eventually(() => output.includes('MOUSE_ON'), 'Mouse mode test should run');
+    engine.detach(session.id); output = '';
+    await engine.attach(session.id, 100, 28);
+    await eventually(() => output.includes('\x1b[?1003h\x1b[?1006h'), 'Reattach must restore all-motion SGR mouse reporting');
+    await engine.input(session.id, "printf '\\033[?1006l\\033[?1003l\\033[?1049l'\r");
     await engine.input(session.id, 'exit\r');
     await eventually(async () => { await engine.refresh(); return engine.snapshot().sessions[0].status === 'closed'; }, 'Exited chat should be marked closed');
     await engine.terminate(session.id); await engine.refresh(); assert.equal(engine.snapshot().sessions[0].status, 'closed', engine.snapshot().sessions[0].detail);

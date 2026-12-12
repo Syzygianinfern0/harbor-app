@@ -34,6 +34,19 @@ export class ControlParser extends EventEmitter {
     if (this.pending.length > 16_000_000) { this.pending = Buffer.alloc(0); this.emit('exit', 'Terminal protocol line exceeded the buffer limit.'); }
   }
 }
+/** Pane mouse-reporting state, in the order mouseModes reads it. Unknown formats on older tmux expand to empty (0). */
+const MOUSE_FORMAT = '#{mouse_any_flag},#{mouse_standard_flag},#{mouse_button_flag},#{mouse_sgr_flag},#{mouse_utf8_flag}';
+/**
+ * Sequences that re-enable the pane's mouse reporting in a freshly reset terminal.
+ * Without them xterm.js treats a full-screen app (Codex) as mouse-less and turns
+ * wheel ticks into arrow keys, which page through the app's prompt history instead of scrolling.
+ */
+export function mouseModes([any, standard, button, sgr, utf8]: number[]): string {
+  if (!any) return '';
+  // tmux keeps one tracking mode at a time; "any" with neither of the others is all-motion (1003).
+  const tracking = button ? 1002 : standard ? 1000 : 1003;
+  return `\x1b[?${tracking}h` + (sgr ? '\x1b[?1006h' : utf8 ? '\x1b[?1005h' : '');
+}
 type Request = { resolve: (value: string) => void; reject: (reason: Error) => void; timer: ReturnType<typeof setTimeout> };
 export class ControlClient extends EventEmitter {
   private parser = new ControlParser();
@@ -87,15 +100,15 @@ export class ControlClient extends EventEmitter {
     // Commands execute together on tmux's event loop: capture, cursor, then turn live output on.
     this.child.stdin.cork();
     const history = this.command(`capture-pane -p -e -t ${this.pane} -S -2000`);
-    const position = this.command(`display-message -p -t ${this.pane} '#{cursor_x},#{cursor_y},#{pane_height},#{alternate_on},#{cursor_flag},#{keypad_cursor_flag},#{insert_flag},#{bracket_paste_flag},#{wrap_flag}'`);
+    const position = this.command(`display-message -p -t ${this.pane} '#{cursor_x},#{cursor_y},#{pane_height},#{alternate_on},#{cursor_flag},#{keypad_cursor_flag},#{insert_flag},#{bracket_paste_flag},#{wrap_flag},${MOUSE_FORMAT}'`);
     const enable = this.command('refresh-client -f !no-output');
     this.child.stdin.uncork();
     // Queue the snapshot and enable in one batch; buffer live events until the snapshot is emitted.
     const [text, coordinates] = await Promise.all([history, position, enable]);
-    const [x, y, height, alternate, cursor, keypad, insert, paste, wrap] = coordinates.split(',').map(Number);
+    const [x, y, height, alternate, cursor, keypad, insert, paste, wrap, ...mouse] = coordinates.split(',').map(Number);
     const lines = text.split('\n');
     const prefix = alternate ? '\x1b[?1049h' : '';
-    this.emit('data', Buffer.from(prefix + '\x1b[2J\x1b[H' + lines.join('\r\n') + `\x1b[${Math.max(1, rows - height + y + 1)};${x + 1}H` + `\x1b[?25${cursor ? 'h' : 'l'}\x1b[?1${keypad ? 'h' : 'l'}\x1b[4${insert ? 'h' : 'l'}\x1b[?2004${paste ? 'h' : 'l'}\x1b[?7${wrap ? 'h' : 'l'}`));
+    this.emit('data', Buffer.from(prefix + '\x1b[2J\x1b[H' + lines.join('\r\n') + `\x1b[${Math.max(1, rows - height + y + 1)};${x + 1}H` + `\x1b[?25${cursor ? 'h' : 'l'}\x1b[?1${keypad ? 'h' : 'l'}\x1b[4${insert ? 'h' : 'l'}\x1b[?2004${paste ? 'h' : 'l'}\x1b[?7${wrap ? 'h' : 'l'}` + mouseModes(mouse)));
     this.priming = false;
     for (const bytes of this.buffered.splice(0)) this.emit('data', bytes);
   }

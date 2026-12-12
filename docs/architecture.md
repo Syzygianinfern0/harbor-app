@@ -22,6 +22,8 @@ The host adapter is a Python standard-library script, deployed under `~/.local/s
 
 The engine polls tmux status and agent metadata every 2.5 seconds, separately for each host (one `tmux list-panes -a` per host, which also reports each pane's `#{pane_current_command}`: Harbor keeps it in a running chat's `detail` and shows it as a terminal's running command, so it costs no extra round trip), so a slow host never delays status, notifications or closing on the others. When a host stops answering (for example, you are off the VPN), polling backs off from it: first 5 seconds, doubling up to 30 seconds. Its chats show as unreachable. Any successful command or terminal attach to the host resets the backoff. So does **Refresh Chats and Status** or waking the Mac, which also poll the host right away.
 
+A terminal attaches as a tmux control-mode client (`src/engine/control.ts`). xterm.js starts empty, so `prime` sends a snapshot of the pane (`capture-pane`) plus the pane state that live output won't repeat: alternate screen, cursor position and visibility, keypad, insert, bracketed paste, wrap, and mouse reporting (tracking mode and SGR/UTF-8 encoding). The mouse mode matters for full-screen apps such as Codex: without it, xterm.js turns wheel ticks into arrow keys, which page through Codex's prompt history instead of scrolling the transcript.
+
 History adapters are version-sensitive. An unreadable history source is reported on its project without modifying the source files. Custom `CODEX_HOME` / `CLAUDE_CONFIG_DIR` are respected when present in the host adapter’s environment.
 
 ## State and storage
