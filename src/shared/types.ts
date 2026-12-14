@@ -1,5 +1,6 @@
 import type { OpenAppId, OpenInPreferences } from './openIn';
-export type Launcher = 'shell' | 'codex' | 'claude' | 'custom';
+import type { Agent, PlanAgent } from './agents';
+export type Launcher = 'shell' | Agent | 'custom';
 export type PermissionMode = 'standard' | 'read-only' | 'accept-edits' | 'plan' | 'full-access';
 export type TabShortcut = number | 'next' | 'previous';
 export type Activity = 'starting' | 'working' | 'attention' | 'background' | 'idle' | 'closed' | 'error' | 'unknown';
@@ -13,7 +14,7 @@ export interface CostDay extends CostModel { day: string }
 export interface CostSummary extends CostAmount { models: CostModel[]; days: CostDay[] }
 export interface ChatUsage { cost?: CostSummary | null; pricingUpdatedAt?: string; periods?: Record<UsagePeriod, {tokens: TokenUsage; sessions: number; cost?: CostSummary}>; tokens?: TokenUsage | null; compactionCount?: number | null; subagents?: number; partial?: boolean; error?: string }
 export type UsagePeriod = 'day' | 'week' | 'month';
-export interface AgentUsage extends ChatUsage { periods: Record<UsagePeriod, {tokens: TokenUsage; sessions: number; cost?: CostSummary}>; agent: 'codex' | 'claude'; sessions: number; recordedSessions: number }
+export interface AgentUsage extends ChatUsage { periods: Record<UsagePeriod, {tokens: TokenUsage; sessions: number; cost?: CostSummary}>; agent: Agent; sessions: number; recordedSessions: number }
 export interface HostUsage { pricingUpdatedAt?: string; hostId: string; hostLabel: string; checkedAt: string; agents: AgentUsage[]; error?: string; unreachable?: boolean }
 /** How an agent's usage is paid for: a plan with rolling limits, or per token. */
 export type BillingMode = 'subscription' | 'api' | 'unknown';
@@ -22,21 +23,21 @@ export type BillingMode = 'subscription' | 'api' | 'unknown';
 export interface LimitWindow { usedPercent: number; windowMinutes?: number; resetsAt?: number; at?: number }
 export interface LimitSnapshot { windows: LimitWindow[]; at: number; source?: 'app-server' | 'live' | 'log' | 'statusline'; reached?: string }
 /** An agent's sign-in on one host. `account` is a hash computed on the host, never a raw account ID. */
-export interface AgentPlan { agent: 'codex' | 'claude'; mode: BillingMode; plan?: string; account?: string; limits?: LimitSnapshot; error?: string }
+export interface AgentPlan { agent: PlanAgent; mode: BillingMode; plan?: string; account?: string; limits?: LimitSnapshot; error?: string }
 export interface HostPlans { hostId: string; hostLabel: string; checkedAt: string; agents: AgentPlan[]; error?: string; unreachable?: boolean }
 /** What a running chat reported about its own billing (recorded at launch, refined by the agent). */
 export interface ChatBilling { mode: BillingMode; plan?: string; account?: string; limits?: LimitSnapshot }
 export interface UsageLimits { hosts: HostPlans[]; chats: Record<string, ChatBilling>; disabled?: string }
 export interface ChatPreview { messageCount?: number; messages: {role: string; text: string}[]; error?: string }
-export interface Conversation { conversationId: string; launcher: 'codex' | 'claude'; name: string; cwd: string; updatedAt: number; createdAt: number; externalActive?: boolean; transcript?: string; hasMessages?: boolean }
-export interface AgentUpdate { hostId: string; hostLabel: string; agent: 'codex' | 'claude'; installed?: string; latest?: string; status: 'current' | 'available' | 'missing' | 'unknown'; error?: string; checkedAt: string }
+export interface Conversation { conversationId: string; launcher: Agent; name: string; cwd: string; updatedAt: number; createdAt: number; externalActive?: boolean; transcript?: string; hasMessages?: boolean }
+export interface AgentUpdate { hostId: string; hostLabel: string; agent: Agent; installed?: string; latest?: string; status: 'current' | 'available' | 'missing' | 'unknown'; error?: string; checkedAt: string }
 export interface AgentUpdateState { updates: AgentUpdate[]; checking: boolean; updatingAll: boolean; checkedAt?: number; running?: string; completed?: number; total?: number; error?: string; results: Record<string, {message: string; output?: string}> }
 export type SessionStatus = 'checking' | 'running' | 'exited' | 'unreachable' | 'missing' | 'closed';
 export interface Host { id: string; label: string; source: 'local' | 'ssh-config' | 'manual' }
 export interface SshConnection { target: string; hostname?: string; user?: string; port?: number; identityFile?: string }
 export type Connection = string | SshConnection;
 export interface SavedHost extends Host { enabled: boolean; connection?: SshConnection; defaultDirectory: string }
-export interface Preferences { agents: {codex:PermissionMode;claude:PermissionMode}; notifications: { enabled: boolean; sound: boolean; whenFocused: boolean; onComplete: boolean }; sidebar: { expandOnHover: boolean }; hosts: SavedHost[]; terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean }; updates: { channel: UpdateChannel }; openIn: OpenInPreferences }
+export interface Preferences { agents: Record<Agent, PermissionMode>; notifications: { enabled: boolean; sound: boolean; whenFocused: boolean; onComplete: boolean }; sidebar: { expandOnHover: boolean }; hosts: SavedHost[]; terminal: { fontSize: number; fontFamily: string; cursorBlink: boolean }; updates: { channel: UpdateChannel }; openIn: OpenInPreferences }
 /** Stable gets releases marked latest; beta also gets prereleases. */
 export type UpdateChannel = 'stable' | 'beta';
 export interface Session {
@@ -58,7 +59,7 @@ export interface CreateSession {
   permissionMode?: PermissionMode;
   command?: string; group?: string; tags?: string[]; env?: Record<string, string>;
 }
-export interface Diagnostics { host: string; ok: boolean; home?: string; tmux?: string; shell?: string; codex?: string; claude?: string; error?: string }
+export interface Diagnostics { host: string; ok: boolean; home?: string; tmux?: string; shell?: string; codex?: string; claude?: string; opencode?: string; error?: string }
 export interface Snapshot { agentUpdates?: AgentUpdateState; projects: Project[]; sessions: Session[]; hosts: SavedHost[]; preferences: Preferences; dataDir: string; home: string }
 export interface DirectoryListing { directory: string; parent: string | null; home: string; query: string; entries: {name: string; path: string}[]; truncated: boolean }
 /** What the renderer is showing: the focused pane's chat and every chat in a visible pane. */

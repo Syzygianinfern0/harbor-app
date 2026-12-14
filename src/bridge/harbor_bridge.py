@@ -6,6 +6,12 @@ import argparse, base64, hashlib, json, os, pathlib, re, shutil, signal, socket,
 
 ROOT = pathlib.Path.home() / '.local/share/harbor'
 UUID = re.compile(r'^[0-9a-fA-F-]{36}$')
+OPENCODE_ID = re.compile(r'^ses_[A-Za-z0-9]{8,60}$')
+AGENTS = ('codex', 'claude', 'opencode')
+
+def valid_identity(agent, value):
+    # Codex and Claude name conversations by UUID; OpenCode by its own ses_ IDs.
+    return bool((OPENCODE_ID if agent == 'opencode' else UUID).match(value or ''))
 
 def atomic(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -119,6 +125,7 @@ def codex_has_messages(row):
     except (OSError, UnicodeError, KeyError): return None
 
 def permission_args(agent, mode, help_text=''):
+    if agent == 'opencode': return ['--auto'] if mode == 'full-access' else []
     if agent == 'codex':
         sandbox = {'standard':'workspace-write', 'read-only':'read-only', 'full-access':'danger-full-access'}[mode]
         approval = 'never' if mode == 'full-access' else 'on-request'
@@ -131,6 +138,7 @@ def permission_args(agent, mode, help_text=''):
 def session_args(agent, resume=None, fork=None, identity=None):
     # A fork starts from the saved conversation under a new ID and leaves the original untouched.
     if agent == 'codex': return ['resume', resume] if resume else ['fork', fork] if fork else []
+    if agent == 'opencode': return ['--session', identity]  # Continues the session, or creates it under this ID on the first prompt.
     return ['--resume', resume] if resume else ['--resume', fork, '--fork-session', '--session-id', identity] if fork else ['--session-id', identity]
 
 def codex_thread(records, current=None, fork=None):
@@ -143,6 +151,7 @@ def codex_server_permissions(mode):
     return ['-c', 'sandbox_mode="'+flags[1]+'"', '-c', 'approval_policy="'+flags[3]+'"']
 
 def identify(agent, pane_pid):
+    if agent == 'opencode': return None  # Sessions live in OpenCode's server, not in a file the pane holds open.
     lines = subprocess.check_output(['ps','-axo','pid,ppid'], text=True).splitlines()[1:]
     pairs = [line.split() for line in lines]; owned = {str(pane_pid)}
     for _ in range(20):
@@ -164,6 +173,7 @@ def identify(agent, pane_pid):
     return next(iter(identities)) if len(identities) == 1 else None
 
 def conversation_busy(agent, identity):
+    if agent == 'opencode': return False  # Several OpenCode clients may share one session.
     if agent == 'claude': return identity in live_claude()
     lock = home_for('codex') / 'thread-writer-locks' / (identity + '.lock')
     try:
@@ -176,6 +186,7 @@ def conversation_busy(agent, identity):
 
 def history(agent, cwd, identity=None):
     cwd = os.path.realpath(os.path.expanduser(cwd)); result = []
+    if agent == 'opencode': return opencode_history(cwd, identity)
     if agent == 'codex':
         databases = sorted(home_for(agent).glob('state_*.sqlite'), key=lambda p: int(re.search(r'_(\d+)', p.name)[1]), reverse=True)
         for database in databases[:1]:
@@ -234,7 +245,8 @@ def transcript_preview(file, agent):
     except (OSError, UnicodeError): return {'messages':[], 'error':'Saved transcript is unavailable on this host.'}
 
 def preview(agent, cwd, identity):
-    if not UUID.match(identity): return {'messages':[], 'error':'Invalid conversation ID.'}
+    if not valid_identity(agent, identity): return {'messages':[], 'error':'Invalid conversation ID.'}
+    if agent == 'opencode': return opencode_preview(identity)
     conversations = history(agent,cwd,identity)
     conversation = next((c for c in conversations if c['conversationId']==identity), None)
     return transcript_preview(conversation['transcript'],agent) if conversation else {'messages':[], 'error':'Saved conversation could not be found.'}
@@ -514,9 +526,15 @@ def cost_summary(events, catalog):
 def host_usage(catalog=None):
     now = time.time(); catalog = catalog or {}
     agents = []; cache_file = ROOT / 'usage-cache-v7.json'; old_cache = read(cache_file, {}); cache = {}
-    for agent in ('codex', 'claude'):
+    for agent in AGENTS:
+        if agent == 'opencode':
+            try: conversations, errors = opencode_usage_conversations(), []
+            except (OSError, sqlite3.Error, ValueError): conversations, errors = [], ['OpenCode usage could not be read.']
+            # Shown only on hosts where OpenCode has been used.
+            if conversations or errors: agents.append(usage_totals(agent, conversations, errors, now, catalog))
+            continue
         home = home_for(agent); roots = [home/'sessions', home/'archived_sessions'] if agent == 'codex' else [home/'projects']
-        totals = empty_tokens(); groups = {}; errors = []; files = set()
+        groups = {}; errors = []; files = set()
         for root in roots:
             try:
                 if root.exists(): files.update(file for file in root.rglob('*.jsonl') if agent == 'codex' or claude_transcript(file))
@@ -534,27 +552,32 @@ def host_usage(catalog=None):
                     if file.name not in pages or entry['fingerprint'][1] > pages[file.name]['fingerprint'][1]: pages[file.name] = entry
             except OSError: errors.append('Some transcript files could not be read.')
         seen = {}; conversations = [merge_usage([entry['data'] for entry in (group.values() if isinstance(group, dict) else group)], seen) for group in groups.values()]
-        periods = {key:{'tokens':empty_tokens(), 'sessions':0} for key in ('day','week','month')}
-        recorded = 0; partial = bool(errors); all_events = []
-        for data in conversations:
-            partial = partial or data.get('partial', False)
-            all_events.extend(data.get('events', []))
-            for key, period in usage_periods(data, now).items():
-                periods[key]['sessions'] += period['sessions']
-                for field in totals: periods[key]['tokens'][field] += period['tokens'][field]
-            if data.get('tokens') is not None:
-                recorded += 1
-                for key in totals: totals[key] += data['tokens'][key]
-        for key, days in [('day',1),('week',7),('month',30)]:
-            periods[key]['cost'] = cost_summary([event for event in all_events if now-days*86400 <= event['at'] <= now], catalog)
-        agents.append({'agent':agent, 'tokens':totals if recorded else None, 'sessions':len(conversations), 'recordedSessions':recorded, 'partial':partial, 'periods':periods,
-                       'error': 'Some transcripts were incomplete or unreadable.' if partial else None})
+        agents.append(usage_totals(agent, conversations, errors, now, catalog))
     try: atomic(cache_file, cache)
     except OSError: pass
     return {'agents':agents, 'pricingUpdatedAt':catalog.get('fetchedAt')}
 
+def usage_totals(agent, conversations, errors, now, catalog):
+    totals = empty_tokens()
+    periods = {key:{'tokens':empty_tokens(), 'sessions':0} for key in ('day','week','month')}
+    recorded = 0; partial = bool(errors); all_events = []
+    for data in conversations:
+        partial = partial or data.get('partial', False)
+        all_events.extend(data.get('events', []))
+        for key, period in usage_periods(data, now).items():
+            periods[key]['sessions'] += period['sessions']
+            for field in totals: periods[key]['tokens'][field] += period['tokens'][field]
+        if data.get('tokens') is not None:
+            recorded += 1
+            for key in totals: totals[key] += data['tokens'][key]
+    for key, days in [('day',1),('week',7),('month',30)]:
+        periods[key]['cost'] = cost_summary([event for event in all_events if now-days*86400 <= event['at'] <= now], catalog)
+    return {'agent':agent, 'tokens':totals if recorded else None, 'sessions':len(conversations), 'recordedSessions':recorded, 'partial':partial, 'periods':periods,
+            'error': 'Some transcripts were incomplete or unreadable.' if partial else None}
+
 def chat_usage(agent, cwd, identity, catalog=None):
-    if not UUID.match(identity): return {'error':'Invalid conversation ID.'}
+    if not valid_identity(agent, identity): return {'error':'Invalid conversation ID.'}
+    if agent == 'opencode': return opencode_chat_usage(identity, catalog or {})
     conversation = next((c for c in history(agent, cwd, identity) if c['conversationId'] == identity), None)
     if not conversation: return {'error':'No saved conversation is available yet.'}
     file = pathlib.Path(conversation['transcript'])
@@ -580,6 +603,208 @@ def chat_usage(agent, cwd, identity, catalog=None):
                 'subagents':sum(1 for data in datas[1+len(pages):] if data.get('tokens') is not None),
                 'cost':cost_summary(merged['events'], catalog or {}) if merged['tokens'] is not None else None, 'pricingUpdatedAt':(catalog or {}).get('fetchedAt')}
     except OSError: return {'error':'Saved transcript is unavailable on this host.'}
+
+# ---- OpenCode ------------------------------------------------------------------------------
+# OpenCode keeps sessions in a SQLite database and serves live state from a background server
+# on 127.0.0.1 (started by its TUI). Harbor reads both; it never sends prompts or answers.
+
+def opencode_data():
+    return pathlib.Path(os.environ.get('XDG_DATA_HOME') or pathlib.Path.home() / '.local/share') / 'opencode'
+
+def opencode_db():
+    custom = os.environ.get('OPENCODE_DB', '')
+    return pathlib.Path(custom) if os.path.isabs(custom) else opencode_data() / 'opencode.db'
+
+class opencode_database:
+    """Read-only connection to OpenCode's database (None when OpenCode hasn't run here), closed on exit."""
+    def __enter__(self):
+        database = opencode_db(); self.db = None
+        if database.is_file():
+            self.db = sqlite3.connect('file:' + str(database) + '?mode=ro', uri=True, timeout=2)
+            self.db.row_factory = sqlite3.Row
+        return self.db
+    def __exit__(self, *_):
+        if self.db: self.db.close()
+
+_opencode_counter = [0]
+
+def opencode_new_id(now=None):
+    """A session ID in OpenCode's own format (newest sorts first), so its session lists order it correctly."""
+    import secrets, string
+    _opencode_counter[0] += 1
+    stamp = int((now or time.time()) * 1000) * 0x1000 + _opencode_counter[0] % 0x1000
+    alphabet = string.ascii_letters + string.digits
+    return 'ses_' + format(~stamp & 0xffffffffffff, '012x') + ''.join(secrets.choice(alphabet) for _ in range(14))
+
+def opencode_service():
+    state = pathlib.Path(os.environ.get('XDG_STATE_HOME') or pathlib.Path.home() / '.local/state') / 'opencode'
+    info = read(state / 'service.json', {}) or {}
+    url = info.get('url') if isinstance(info, dict) else None
+    # Only ever talk to a server on this host.
+    if not isinstance(url, str) or not re.match(r'^http://(127\.0\.0\.1|localhost|\[::1\]):\d+/?$', url): return None, None
+    password = info.get('password')
+    return url.rstrip('/'), password if isinstance(password, str) else None
+
+def opencode_api(path, method='GET', body=None, timeout=3):
+    import urllib.request
+    url, password = opencode_service()
+    if not url: raise OSError('OpenCode server is not running')
+    headers = {'Accept': 'application/json'}
+    if password: headers['Authorization'] = 'Basic ' + base64.b64encode(('opencode:' + password).encode()).decode()
+    if body is not None: headers['Content-Type'] = 'application/json'
+    request = urllib.request.Request(url + path, data=None if body is None else json.dumps(body).encode(), method=method, headers=headers)
+    # Never send the server's password through a proxy from the environment.
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
+        return json.loads(response.read() or b'null')
+
+def opencode_session(identity):
+    """The live session, None if the server doesn't know it yet (no prompt sent)."""
+    import urllib.error
+    try: return (opencode_api('/api/session/' + identity) or {}).get('data')
+    except urllib.error.HTTPError as error:
+        error.close()
+        if error.code == 404: return None
+        raise
+
+def opencode_title(value):
+    # OpenCode names a session "New session - <time>" until it generates a title.
+    name = title(value)
+    return '' if re.match(r'^New session - \d{4}-', name) else name
+
+def opencode_activity(info, running, permissions, forms):
+    if permissions: return 'attention', 'Approval requested'
+    if forms: return 'attention', 'Input requested'
+    if running: return 'working', ''
+    if info and info.get('outcome') == 'failed': return 'error', 'OpenCode could not complete its turn'
+    return 'idle', ''
+
+def opencode_live(identity):
+    """Activity and session info from OpenCode's server."""
+    info = opencode_session(identity)
+    if not info: return None, 'idle', ''
+    running = identity in ((opencode_api('/api/session/active') or {}).get('data') or {})
+    permissions = (opencode_api('/api/session/' + identity + '/permission') or {}).get('data') or []
+    forms = (opencode_api('/api/session/' + identity + '/form') or {}).get('data') or []
+    return (info,) + opencode_activity(info, running, permissions, forms)
+
+def opencode_stored(identity):
+    """Fallback when the server can't be reached: the saved session's busy and idle times."""
+    with opencode_database() as db:
+        row = db.execute('select * from session_v2 where id=?', (identity,)).fetchone() if db else None
+    if not row: return None
+    row = dict(row); busy = row.get('time_busy') or 0; idle = row.get('time_idle') or 0
+    return {'title': row.get('title'), 'outcome': row.get('idle_outcome'), 'running': busy > idle}
+
+def opencode_has_messages(db, identity):
+    return bool(db.execute("select 1 from session_message where session_id=? and type in ('user','assistant') limit 1", (identity,)).fetchone())
+
+def opencode_history(cwd, identity=None):
+    if not opencode_db().is_file(): return []
+    try: active = set((opencode_api('/api/session/active', timeout=2) or {}).get('data') or {})
+    except Exception: active = set()
+    result = []
+    with opencode_database() as db:
+        if db is None: return []
+        columns = {r[1] for r in db.execute('pragma table_info(session_v2)')}
+        archived = ' and time_archived is null' if 'time_archived' in columns else ''
+        rows = db.execute('select id,title,directory,time_created,time_updated from session_v2 where parent_id is null and directory=?' + archived + (' and id=?' if identity else '') + ' order by time_updated desc limit 500', (cwd, identity) if identity else (cwd,)).fetchall()
+        for row in rows:
+            first = db.execute("select data from session_message where session_id=? and type='user' order by seq limit 1", (row['id'],)).fetchone()
+            text = ''
+            if first:
+                try: text = title(json.loads(first['data']).get('text'))
+                except (ValueError, AttributeError): pass
+            result.append({'conversationId': row['id'], 'launcher': 'opencode', 'name': opencode_title(row['title']) or text or 'Untitled chat', 'cwd': cwd,
+                           'updatedAt': row['time_updated'] / 1000, 'createdAt': row['time_created'] / 1000, 'hasMessages': bool(first) or opencode_has_messages(db, row['id']),
+                           'transcript': str(opencode_db()), 'externalActive': row['id'] in active})
+    return result
+
+def opencode_preview(identity):
+    from collections import deque
+    recent = deque(maxlen=4); count = 0
+    with opencode_database() as db:
+        if not db or not db.execute('select 1 from session_v2 where id=?', (identity,)).fetchone(): return {'messages':[], 'error':'Saved conversation could not be found.'}
+        for message in db.execute("select id,type,data from session_message where session_id=? and type in ('user','assistant') order by seq", (identity,)):
+            text = ''
+            try:
+                if message['type'] == 'user': text = json.loads(message['data']).get('text') or ''
+                else: text = ''.join(json.loads(part['data']).get('text') or '' for part in db.execute("select data from session_part where message_id=? and type='text' order by ordinal", (message['id'],)))
+            except (ValueError, AttributeError): continue
+            if not text.strip(): continue
+            count += 1; recent.append({'role': message['type'], 'text': text[:1200] + ('…' if len(text) > 1200 else '')})
+    return {'messageCount': count, 'messages': list(recent)}
+
+def opencode_event(row):
+    """One assistant reply's usage. OpenCode records each reply's cost itself."""
+    data = json.loads(row['data'])
+    raw = data.get('tokens') if isinstance(data, dict) else None
+    if not isinstance(raw, dict): return None
+    number = lambda value: value if isinstance(value, (int, float)) and value >= 0 else 0
+    cache = raw.get('cache') if isinstance(raw.get('cache'), dict) else {}
+    read_count, write_count = number(cache.get('read')), number(cache.get('write'))
+    reasoning = number(raw.get('reasoning'))
+    tokens = empty_tokens()
+    tokens.update(inputTokens=number(raw.get('input')) + read_count + write_count, outputTokens=number(raw.get('output')) + reasoning, cacheReadTokens=read_count, cacheWriteTokens=write_count, reasoningTokens=reasoning)
+    tokens['totalTokens'] = tokens['inputTokens'] + tokens['outputTokens']
+    model = data.get('model') if isinstance(data.get('model'), dict) else {}
+    moment = (data.get('time') or {}).get('completed') or row['time_created']
+    event = {'key': ['opencode', row['id']], 'at': moment / 1000, 'tokens': tokens, 'model': str(model.get('id') or '') or None}
+    if isinstance(data.get('cost'), (int, float)): event['recordedCost'] = data['cost']
+    return event
+
+def opencode_usage(db, sessions=None):
+    """Usage events per session, for all sessions or the given ones."""
+    query = "select id,session_id,time_created,data from session_message where type='assistant'"
+    rows = db.execute(query + (' and session_id in (%s)' % ','.join('?' * len(sessions)) if sessions else ''), list(sessions or []))
+    events = {}
+    for row in rows:
+        try: event = opencode_event(row)
+        except (ValueError, TypeError, AttributeError): continue
+        if event: events.setdefault(row['session_id'], []).append(event)
+    return events
+
+def opencode_conversation(events):
+    tokens = empty_tokens()
+    for event in events:
+        for field in tokens: tokens[field] += event['tokens'][field]
+    return {'tokens': tokens if events else None, 'events': events, 'partial': False}
+
+def opencode_usage_conversations():
+    """One entry per top-level session; subagent sessions count toward the session that started them."""
+    with opencode_database() as db:
+        if db is None: return []
+        parents = {row['id']: row['parent_id'] for row in db.execute('select id,parent_id from session_v2')}
+        events = opencode_usage(db)
+    def root(identity):
+        for _ in range(50):
+            if not parents.get(identity): return identity
+            identity = parents[identity]
+        return identity
+    grouped = {}
+    for identity, items in events.items(): grouped.setdefault(root(identity), []).extend(items)
+    return [opencode_conversation(items) for items in grouped.values()]
+
+def opencode_chat_usage(identity, catalog):
+    with opencode_database() as db:
+        if not db or not db.execute('select 1 from session_v2 where id=?', (identity,)).fetchone(): return {'error':'No saved conversation is available yet.'}
+        family = [identity]; queue = [identity]
+        while queue and len(family) < 500:
+            for (child,) in db.execute('select id from session_v2 where parent_id=?', (queue.pop(),)):
+                if child not in family: family.append(child); queue.append(child)
+        events = opencode_usage(db, family)
+    merged = opencode_conversation([event for identity_ in family for event in events.get(identity_, [])])
+    return {'tokens': merged['tokens'], 'partial': False, 'subagents': sum(1 for child in family[1:] if events.get(child)),
+            'cost': cost_summary(merged['events'], catalog) if merged['tokens'] is not None else None, 'pricingUpdatedAt': catalog.get('fetchedAt')}
+
+def opencode_fork(source):
+    """Copy a saved session under a new ID through OpenCode's server; the original is untouched."""
+    subprocess.run(['opencode', 'service', 'start'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    for _ in range(50):
+        if opencode_service()[0]: break
+        time.sleep(.1)
+    created = (opencode_api('/api/session/' + source + '/fork', 'POST', {}, timeout=15) or {}).get('data') or {}
+    if not valid_identity('opencode', created.get('id')): raise RuntimeError('OpenCode could not fork this session')
+    return created['id']
 
 # ---- Plans and remaining limits ------------------------------------------------------------
 # Only plan names, billing modes, limit percentages, reset times and a salted hash of the account
@@ -1256,6 +1481,28 @@ def run(args):
                     except (OSError, ValueError, EOFError, RuntimeError, KeyError): update(activity='unknown', reason='Codex runtime status could not be read')
             threading.Thread(target=monitor, daemon=True).start()
             threading.Thread(target=codex_limits_monitor, args=(endpoint, stop, lambda billing: update(billing=billing)), daemon=True).start()
+        elif args.agent == 'opencode':
+            # Harbor picks the session ID, so status and resume never guess. A fork is copied first and opened under its own ID.
+            identity = args.resume or (opencode_fork(args.fork) if args.fork else opencode_new_id()); update(conversationId=identity)
+            command = ['opencode'] + session_args('opencode', args.resume, args.fork, identity) + permission_args('opencode', args.permission_mode)
+            launched = time.time()
+            def monitor():
+                while not stop.wait(1):
+                    try: info, activity, reason = opencode_live(identity)
+                    except Exception:
+                        # The TUI starts OpenCode's server; until it is up (or if it stops), fall back to the saved session.
+                        try: stored = opencode_stored(identity)
+                        except (OSError, sqlite3.Error): stored = None
+                        if stored is None:
+                            if time.time() - launched > 20 or meta.get('activity') != 'starting': update(activity='unknown', reason='OpenCode status could not be read')
+                            continue
+                        info = {'title': stored['title'], 'outcome': stored['outcome']}
+                        activity, reason = opencode_activity(info, stored['running'], [], [])
+                    patch = {'activity': activity, 'reason': reason}
+                    # OpenCode saves a session at its first prompt.
+                    if info: patch.update(hasMessages=True, resumable=True, name=opencode_title(info.get('title')))
+                    update(**patch)
+            threading.Thread(target=monitor, daemon=True).start()
         else:
             identity = args.resume or str(uuid.uuid4()); update(conversationId=identity)
             hook_command = 'python3 ' + __import__('shlex').quote(str(pathlib.Path(__file__).resolve())) + ' hook ' + args.chat + ' ' + generation
@@ -1332,28 +1579,29 @@ def hook(chat_id, generation):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(); sub = parser.add_subparsers(dest='action', required=True)
-    launch = sub.add_parser('run'); launch.add_argument('agent', choices=['codex','claude']); launch.add_argument('chat'); launch.add_argument('generation'); launch.add_argument('--resume'); launch.add_argument('--fork'); launch.add_argument('--permission-mode', default='standard', choices=['standard','read-only','full-access','accept-edits','plan'])
+    launch = sub.add_parser('run'); launch.add_argument('agent', choices=AGENTS); launch.add_argument('chat'); launch.add_argument('generation'); launch.add_argument('--resume'); launch.add_argument('--fork'); launch.add_argument('--permission-mode', default='standard', choices=['standard','read-only','full-access','accept-edits','plan'])
     event = sub.add_parser('hook'); event.add_argument('chat'); event.add_argument('generation')
     status = sub.add_parser('statusline'); status.add_argument('chat'); status.add_argument('generation')
     sub.add_parser('limits')
-    identification = sub.add_parser('identify'); identification.add_argument('agent', choices=['codex','claude']); identification.add_argument('pid', type=int)
-    available = sub.add_parser('available'); available.add_argument('agent', choices=['codex','claude']); available.add_argument('identity')
+    identification = sub.add_parser('identify'); identification.add_argument('agent', choices=AGENTS); identification.add_argument('pid', type=int)
+    available = sub.add_parser('available'); available.add_argument('agent', choices=AGENTS); available.add_argument('identity')
     discovery = sub.add_parser('history'); discovery.add_argument('cwd')
     directories = sub.add_parser('directories'); directories.add_argument('path'); directories.add_argument('--hidden', action='store_true')
-    preview_parser = sub.add_parser('preview'); preview_parser.add_argument('agent', choices=['codex','claude']); preview_parser.add_argument('cwd'); preview_parser.add_argument('identity')
+    preview_parser = sub.add_parser('preview'); preview_parser.add_argument('agent', choices=AGENTS); preview_parser.add_argument('cwd'); preview_parser.add_argument('identity')
     sub.add_parser('usage').add_argument('--prices')
-    usage_parser = sub.add_parser('chat-usage'); usage_parser.add_argument('agent', choices=['codex','claude']); usage_parser.add_argument('cwd'); usage_parser.add_argument('identity'); usage_parser.add_argument('--prices')
+    usage_parser = sub.add_parser('chat-usage'); usage_parser.add_argument('agent', choices=AGENTS); usage_parser.add_argument('cwd'); usage_parser.add_argument('identity'); usage_parser.add_argument('--prices')
     meta = sub.add_parser('metadata'); meta.add_argument('chats', nargs='+')
     args = parser.parse_args()
     if args.action == 'statusline': sys.exit(statusline(args.chat, args.generation))
     if args.action in ('run','hook') and (not UUID.match(args.chat) or not UUID.match(args.generation)): sys.exit(2)
-    if args.action == 'run' and args.fork and (args.resume or not UUID.match(args.fork)): sys.exit(2)
+    if args.action == 'run' and args.fork and (args.resume or not valid_identity(args.agent, args.fork)): sys.exit(2)
+    if args.action == 'run' and args.agent == 'opencode' and args.resume and not valid_identity(args.agent, args.resume): sys.exit(2)
     if args.action == 'run': sys.exit(run(args))
     elif args.action == 'hook': hook(args.chat, args.generation)
     elif args.action == 'identify': print(json.dumps({'conversationId': identify(args.agent,args.pid)}))
     elif args.action == 'directories': print(json.dumps(list_directories(args.path, args.hidden)))
     elif args.action == 'available':
-        if not UUID.match(args.identity): sys.exit(2)
+        if not valid_identity(args.agent, args.identity): sys.exit(2)
         print(json.dumps({'busy': conversation_busy(args.agent, args.identity)}))
     elif args.action == 'limits': print(json.dumps(host_limits()))
     elif args.action == 'usage': print(json.dumps(host_usage(read(pathlib.Path(args.prices), {}) if args.prices else {})))
@@ -1361,7 +1609,7 @@ if __name__ == '__main__':
     elif args.action == 'preview': print(json.dumps(preview(args.agent,args.cwd,args.identity)))
     elif args.action == 'history':
         output = []; errors = []
-        for agent in ('codex','claude'):
+        for agent in AGENTS:
             try: output += history(agent, args.cwd)
             except Exception as error: errors.append(agent+': '+str(error))
         print(json.dumps({'conversations': output, 'errors': errors}))

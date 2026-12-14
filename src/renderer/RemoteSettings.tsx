@@ -69,7 +69,7 @@ export function HostSettings({ host, saved, hosts, savedTick, onDraft, onDiscard
   const save = async () => { setBusy(true); try { const latest = hosts(); if (await saveHosts(saved ? latest.map(h => h.id === host.id ? { ...host, enabled: h.enabled } : h) : [...latest, { ...host, enabled }])) onSaved(); } finally { setBusy(false); } };
   const test = async () => {
     setBusy(true); setDiagnostic(undefined);
-    try { const result = await window.harbor.diagnose(host.connection ?? 'local'); setDiagnostic(result.ok ? { ok: true, text: `Connected · ${result.tmux} · Codex ${result.codex ? 'available' : 'not found'} · Claude Code ${result.claude ? 'available' : 'not found'}` } : { ok: false, text: result.error || 'Connection failed.' }); }
+    try { const result = await window.harbor.diagnose(host.connection ?? 'local'); setDiagnostic(result.ok ? { ok: true, text: `Connected · ${result.tmux} · Codex ${result.codex ? 'available' : 'not found'} · Claude Code ${result.claude ? 'available' : 'not found'} · OpenCode ${result.opencode ? 'available' : 'not found'}` } : { ok: false, text: result.error || 'Connection failed.' }); }
     catch (err) { setDiagnostic({ ok: false, text: cleanError(err) }); } finally { setBusy(false); }
   };
   const remove = async () => { setBusy(true); try { if (await saveHosts(hosts().filter(h => h.id !== host.id))) { onSaved(); onRemoved(); } } finally { setBusy(false); } };

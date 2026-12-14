@@ -33,7 +33,7 @@ import { InlineRename, saveChatName } from './InlineRename';
 import { forkBlocker, placeFork } from '../shared/fork';
 import { OpenInButton, OpenInItems, openChatFolder, sessionConnection } from './OpenIn';
 
-export const launcherName: Record<Launcher,string> = {codex:'Codex',claude:'Claude Code',shell:'Terminal',custom:'Custom'};
+export const launcherName: Record<Launcher,string> = {codex:'Codex',claude:'Claude Code',opencode:'OpenCode',shell:'Terminal',custom:'Custom'};
 export { AgentIcon } from './AgentIcon';
 function saved<T>(key:string,fallback:T):T {try{return JSON.parse(localStorage.getItem(key)||'null')??fallback;}catch{return fallback;}}
 

@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Preferences, SavedHost } from '../shared/types';
 import { validateMode } from '../shared/agentModes';
+import { AGENTS } from '../shared/agents';
 import { defaultOpenIn, normalizeOpenIn } from '../shared/openIn';
 import { validateConnection } from './transport';
 
 export const defaultPreferences = (): Preferences => ({
-  agents: {codex:'standard',claude:'standard'},
+  agents: {codex:'standard',claude:'standard',opencode:'standard'},
   notifications: { enabled: false, sound: true, whenFocused: false, onComplete: true },
   sidebar: { expandOnHover: true },
   hosts: [{ id: 'local', label: 'This Mac', source: 'local', enabled: true, defaultDirectory: '~' }],
@@ -40,11 +41,12 @@ export function validatePreferences(value: Preferences): Preferences {
   if (typeof sidebar.expandOnHover !== 'boolean') throw new Error('Invalid sidebar preferences.');
   const notifications = value.notifications ?? defaultPreferences().notifications;
   if (['enabled','sound','whenFocused','onComplete'].some(key => typeof notifications[key as keyof typeof notifications] !== 'boolean')) throw new Error('Invalid notification preferences.');
-  const agents=value.agents??defaultPreferences().agents;
-  validateMode('codex',agents.codex);validateMode('claude',agents.claude);
+  // Preferences saved before an agent existed have no entry for it.
+  const agents={...defaultPreferences().agents,...value.agents};
+  for (const agent of AGENTS) validateMode(agent,agents[agent]);
   const updates = value.updates ?? defaultPreferences().updates;
   if (!['stable', 'beta'].includes(updates.channel)) throw new Error('Invalid update preferences.');
-  return { agents:{codex:agents.codex,claude:agents.claude}, notifications: { ...notifications }, sidebar: { expandOnHover: sidebar.expandOnHover }, hosts, terminal: { fontSize, fontFamily, cursorBlink }, updates: { channel: updates.channel }, openIn: normalizeOpenIn(value.openIn) };
+  return { agents:{codex:agents.codex,claude:agents.claude,opencode:agents.opencode}, notifications: { ...notifications }, sidebar: { expandOnHover: sidebar.expandOnHover }, hosts, terminal: { fontSize, fontFamily, cursorBlink }, updates: { channel: updates.channel }, openIn: normalizeOpenIn(value.openIn) };
 }
 const preferenceSections: (keyof Preferences)[] = ['agents', 'notifications', 'sidebar', 'hosts', 'terminal', 'updates', 'openIn'];
 export class PreferencesStore {

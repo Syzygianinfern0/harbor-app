@@ -33,7 +33,7 @@ test('the sidebar update button opens Settings → Updates, which reassures that
     expect(await order()).toBe(true);
     await editor.getByLabel('SSH alias or address').fill('devbox.example.invalid');await test.click();
     const status=editor.getByRole('status');
-    await expect(status).toHaveText('Connected · tmux 3.4 · Codex available · Claude Code not found');
+    await expect(status).toHaveText('Connected · tmux 3.4 · Codex available · Claude Code not found · OpenCode not found');
     expect((await status.boundingBox())!.y).toBeLessThan((await editor.getByText('Display name',{exact:true}).boundingBox())!.y);
     await page.screenshot({path:'test-results/screenshots/host-test-connection.png'});
     await page.getByRole('navigation',{name:'Settings categories'}).getByRole('button',{name:'This Mac',exact:true}).click();

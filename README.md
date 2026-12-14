@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Stop juggling tmux sessions.</b><br>
-  A calm macOS home for your Codex, Claude Code and terminal chats, on your Mac and over SSH.
+  A calm macOS home for your Codex, Claude Code, OpenCode and terminal chats, on your Mac and over SSH.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@ Harbor replaces that routine. Every chat runs in tmux on its own machine and Har
 
 ## Highlights
 
-- **Projects on any machine.** Pick a folder on your Mac or any SSH host from `~/.ssh/config`; Harbor finds the Codex and Claude conversations already there, including ones started outside Harbor.
+- **Projects on any machine.** Pick a folder on your Mac or any SSH host from `~/.ssh/config`; Harbor finds the Codex, Claude Code and OpenCode conversations already there, including ones started outside Harbor.
 - **Chats that survive anything.** tmux keeps every agent running on its host. Reconnects reattach without restarting the agent, and closed chats resume their exact conversation.
 - **Live status.** Working, needs input, waiting on background work, turn finished, or error, read from the agents themselves rather than guessed from the screen. Desktop notifications, unread dots and <kbd>⌘</kbd> <kbd>J</kbd> take you to the chat that needs you.
 - **Tabs like your browser.** Group tabs by project or by hand, fold groups away, split panes side by side, or use focus mode.
@@ -78,12 +78,12 @@ To use remote machines, add them under **Settings → Remotes** (import from you
 
 - macOS on Apple Silicon.
 - On every machine you use, including your Mac: tmux 3.2+, Python 3.8+, bash, and a POSIX login shell (`brew install tmux` on a Mac).
-- Codex and/or Claude Code, installed and signed in on the machines where you use them. Harbor is tested with Codex 0.154 and Claude Code 2.1.
+- Codex, Claude Code and/or OpenCode, installed and signed in on the machines where you use them. Harbor is tested with Codex 0.154, Claude Code 2.1 and OpenCode 2.5.
 - For remote machines, SSH that connects without prompts (`ssh your-host` works in Terminal). Harbor uses your system SSH and its config, keys, agent and jump hosts.
 
 ## Privacy
 
-Harbor has no account, server, or telemetry. Your projects, chat names and notes are stored on your Mac in `~/Library/Application Support/Harbor/`. Conversations stay with Codex and Claude Code on their own machines; Harbor reads their local history and status through a small Python script it installs under `~/.local/share/harbor/` on each host. The only network requests Harbor makes itself are SSH connections you configure, Harbor and agent version checks, release downloads from GitHub, and a daily download of public model prices for cost estimates.
+Harbor has no account, server, or telemetry. Your projects, chat names and notes are stored on your Mac in `~/Library/Application Support/Harbor/`. Conversations stay with Codex, Claude Code and OpenCode on their own machines; Harbor reads their local history and status through a small Python script it installs under `~/.local/share/harbor/` on each host. The only network requests Harbor makes itself are SSH connections you configure, Harbor and agent version checks, release downloads from GitHub, and a daily download of public model prices for cost estimates.
 
 ## Documentation
 

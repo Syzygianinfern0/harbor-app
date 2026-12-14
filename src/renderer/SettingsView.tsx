@@ -10,6 +10,7 @@ import { ProjectManager } from './ProjectManager';
 import { NotificationPreferences, UpdatePreferences } from './AgentPreferences';
 import { HarborUpdatePanel, useAppUpdate } from './AppUpdate';
 import { OpenInPreferences } from './OpenInPreferences';
+import { AGENTS, AGENT_NAMES } from '../shared/agents';
 import { HostSettings, RemotesOverview, newHost } from './RemoteSettings';
 import { PageHeading, SettingRow, SettingsGroup, cleanError } from './SettingsParts';
 
@@ -81,7 +82,7 @@ export function SettingsView({ snapshot, usage, location, onNavigate, hidden, se
           <SettingRow anchor="cursor-blink" label="Cursor blink"><input type="checkbox" aria-label="Cursor blink" checked={prefs.terminal.cursorBlink} onChange={e => change('terminal', { ...prefs.terminal, cursorBlink: e.target.checked })}/></SettingRow>
         </SettingsGroup></>;
       case 'agents': return <>{heading('Defaults for new chats. You can override them when creating a chat; resumed chats keep their original choice.')}
-        {(['codex', 'claude'] as const).map(agent => { const label = agent === 'codex' ? 'Codex permission mode' : 'Claude Code permission mode'; return <SettingsGroup key={agent} title={agent === 'codex' ? 'Codex' : 'Claude Code'}><SettingRow anchor={agent} label="Permission mode" detail={agentModes[agent].find(mode => mode.value === prefs.agents[agent])?.description}><select aria-label={label} value={prefs.agents[agent]} onChange={e => change('agents', { ...prefs.agents, [agent]: e.target.value })}>{agentModes[agent].map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select></SettingRow></SettingsGroup>; })}</>;
+        {AGENTS.map(agent => { const label = `${AGENT_NAMES[agent]} permission mode`; return <SettingsGroup key={agent} title={AGENT_NAMES[agent]}><SettingRow anchor={agent} label="Permission mode" detail={agentModes[agent].find(mode => mode.value === prefs.agents[agent])?.description}><select aria-label={label} value={prefs.agents[agent]} onChange={e => change('agents', { ...prefs.agents, [agent]: e.target.value })}>{agentModes[agent].map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select></SettingRow></SettingsGroup>; })}</>;
       case 'remotes': return host ? <HostSettings key={host.id} host={host} saved={snapshot.preferences.hosts.find(h => h.id === host.id)} hosts={() => latest.current.hosts} savedTick={saved} error={error}
           onDraft={value => setHostDrafts(v => ({ ...v, [value.id]: value }))} saveHosts={saveHosts} onSaved={() => forgetDraft(host.id)}
           onDiscard={() => { forgetDraft(host.id); if (!snapshot.preferences.hosts.some(h => h.id === host.id)) go({ category: 'remotes' }); }} onRemoved={() => go({ category: 'remotes' })}/>
@@ -90,7 +91,7 @@ export function SettingsView({ snapshot, usage, location, onNavigate, hidden, se
       case 'projects': return <>{heading()}<ProjectSettings snapshot={snapshot} run={run}/></>;
       case 'notifications': return <>{heading()}<NotificationPreferences value={prefs.notifications} onChange={value => change('notifications', value)}/></>;
       case 'open-in': return <>{heading()}<OpenInPreferences value={prefs.openIn} onChange={value => change('openIn', value, 500)}/></>;
-      case 'usage': return <>{heading('From saved Codex and Claude Code logs on each machine.')}<div data-setting="usage"><UsagePanel state={usage}/></div></>;
+      case 'usage': return <>{heading('From saved Codex, Claude Code and OpenCode logs on each machine.')}<div data-setting="usage"><UsagePanel state={usage}/></div></>;
       case 'updates': return <>{heading('Harbor and the agents on your machines.')}<HarborUpdatePanel channel={prefs.updates.channel} onChannel={channel => change('updates', { channel }, 0)}/><UpdatePreferences/></>;
       case 'shortcuts': return <>{heading('Every keyboard shortcut in Harbor. A reference for now; they cannot be changed yet.')}<div data-setting="shortcuts">{shortcutList.map(group => <SettingsGroup key={group.section} title={group.section}>{group.items.map(([action, keys]) => <SettingRow key={action} label={action}><kbd>{keys}</kbd></SettingRow>)}</SettingsGroup>)}</div></>;
       case 'icons': return <>{heading()}<div data-setting="icons"><IconGuide/></div></>;

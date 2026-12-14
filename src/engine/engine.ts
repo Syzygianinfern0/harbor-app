@@ -7,6 +7,7 @@ import { ControlClient } from './control';
 import { discoverHosts } from './hosts';
 import { checkAgentUpdates, updateMachines, installAgentUpdate } from './updates';
 import { validateMode } from '../shared/agentModes';
+import { isAgent, validConversationId, type Agent } from '../shared/agents';
 import { forkBlocker, forkName } from '../shared/fork';
 import { onlyArtifactWatches, tracksActivity } from '../shared/chatStatus';
 import { defaultTerminalName, legacyTerminalName, needsTerminalNumber, nextTerminalNumber, terminalName } from '../shared/terminalName';
@@ -33,7 +34,7 @@ export function validateCreate(input: CreateSession) {
   if (!input || typeof input !== 'object') throw new Error('Invalid session.');
   bounded(input.name, 'name', 100); if (!input.name.trim()) throw new Error('Give the session a name.');
   validateHost(input.host); directory(bounded(input.cwd, 'folder', 4096));
-  if (!['shell', 'codex', 'claude', 'custom'].includes(input.launcher)) throw new Error('Invalid launcher.');
+  if (input.launcher !== 'shell' && input.launcher !== 'custom' && !isAgent(input.launcher)) throw new Error('Invalid launcher.');
   if(input.permissionMode!==undefined)validateMode(input.launcher,input.permissionMode);
   if (input.launcher === 'custom' && !input.command?.trim()) throw new Error('Enter a custom command.');
   if (input.command) bounded(input.command, 'command', 16000);
@@ -69,7 +70,7 @@ export class HarborEngine extends EventEmitter {
     await this.transport.init();
     try {
       const parsed = JSON.parse(await readFile(path.join(this.dataDir, 'sessions.json'), 'utf8'));
-      if (![1, 2].includes(parsed.version) || !Array.isArray(parsed.sessions) || !parsed.sessions.every((s: Session) => typeof s.id === 'string' && /^harbor-[a-f0-9-]+$/.test(s.tmuxName) && /^%\d+$/.test(s.paneId) && typeof s.name === 'string' && typeof s.cwd === 'string' && typeof s.group === 'string' && Array.isArray(s.tags) && ['shell', 'codex', 'claude', 'custom'].includes(s.launcher))) throw new Error('Invalid session index.');
+      if (![1, 2].includes(parsed.version) || !Array.isArray(parsed.sessions) || !parsed.sessions.every((s: Session) => typeof s.id === 'string' && /^harbor-[a-f0-9-]+$/.test(s.tmuxName) && /^%\d+$/.test(s.paneId) && typeof s.name === 'string' && typeof s.cwd === 'string' && typeof s.group === 'string' && Array.isArray(s.tags) && ['shell', 'codex', 'claude', 'opencode', 'custom'].includes(s.launcher))) throw new Error('Invalid session index.');
       this.projects = Array.isArray(parsed.projects) ? parsed.projects : [];
       this.sessions = parsed.sessions.map((session: Session) => { validateHost(session.host); if (session.connection) validateConnection(session.connection); return { ...session, unread: session.unread === true || undefined, status: session.status === 'closed' ? 'closed' : 'checking', activity: session.status === 'closed' ? 'closed' : 'unknown' }; });
     } catch (error) {
@@ -120,7 +121,7 @@ export class HarborEngine extends EventEmitter {
   private async performAgentUpdate(hostId:string,agent:AgentUpdate['agent']) {
     const host=updateMachines(this.preferencesStore.value.hosts,this.projects).find(h=>h.id===hostId);
     if(!host) throw new Error('Host is no longer configured. Check for updates again.');
-    if(agent!=='codex'&&agent!=='claude') throw new Error('Unknown agent.');
+    if(!isAgent(agent)) throw new Error('Unknown agent.');
     if(this.updatingAgents.has(hostId)) throw new Error('An update is already running on this machine.');
     this.updatingAgents.add(hostId);
     try {
@@ -232,12 +233,12 @@ export class HarborEngine extends EventEmitter {
     const session = this.sessions.find(s => s.id === id);
     if (this.usageSource.kind === 'off') return {error: this.usageSource.reason};
     if (session && this.usageSource.kind === 'fixture') return fixtureChat(await readFixture(this.usageSource.file), session);
-    if (!session?.conversationId || !['codex','claude'].includes(session.launcher)) return {error:'No saved conversation is available yet.'};
+    if (!session?.conversationId || !isAgent(session.launcher)) return {error:'No saved conversation is available yet.'};
     return this.bridge.chatUsage(this.connection(session), session.launcher, session.cwd, session.conversationId, await this.pricing.get());
   }
   async chatPreview(id:string) {
     const session=this.sessions.find(s=>s.id===id);
-    if(!session || !session.conversationId || !['codex','claude'].includes(session.launcher)) return {messages:[],error:'No saved conversation is available yet.'};
+    if(!session || !session.conversationId || !isAgent(session.launcher)) return {messages:[],error:'No saved conversation is available yet.'};
     return this.bridge.preview(this.connection(session),session.launcher,session.cwd,session.conversationId);
   }
   async importHistory(projectId:string) {
@@ -246,7 +247,7 @@ export class HarborEngine extends EventEmitter {
     this.importing.add(projectId);
     try {
       await this.refreshMetadata(JSON.stringify(project.connection));
-      for (const session of this.sessions.filter(s=>s.projectId===projectId && !s.conversationId && !s.generation && s.status!=='closed' && (s.launcher==='codex'||s.launcher==='claude'))) {
+      for (const session of this.sessions.filter(s=>s.projectId===projectId && !s.conversationId && !s.generation && s.status!=='closed' && isAgent(s.launcher))) {
         try {
           const pid=Number((await this.transport.run(project.connection,this.transport.setup()+this.transport.tmux(['display-message','-p','-t',`=${session.tmuxName}:`,'#{pane_pid}']))).trim());
           if(Number.isInteger(pid)&&pid>0) { const identity=await this.bridge.identify(project.connection,session.launcher,pid); if(identity) {session.conversationId=identity;session.resumable=true;this.dropDuplicates(session);} }
@@ -255,7 +256,7 @@ export class HarborEngine extends EventEmitter {
       const {conversations,errors} = await this.bridge.history(project.connection, project.cwd);
       project.historyError = errors.join('\n') || undefined;
       for (const conversation of conversations) {
-        if (!/^[a-f0-9-]{36}$/i.test(conversation.conversationId)) continue;
+        if (!isAgent(conversation.launcher) || !validConversationId(conversation.launcher, conversation.conversationId)) continue;
         const matches = this.sessions.filter(s=>s.conversationId === conversation.conversationId && s.launcher === conversation.launcher && JSON.stringify(this.connection(s))===JSON.stringify(project.connection));
         const existing = matches.find(s=>!s.imported) ?? matches[0];
         if (existing) { this.dropDuplicates(existing); if(existing.projectRemoved){existing.projectId=projectId;existing.projectRemoved=false;} if(typeof conversation.hasMessages==='boolean'&&existing.hasMessages!==true)existing.hasMessages=conversation.hasMessages; if (existing.nameSource !== 'manual') existing.name=conversation.name; if (existing.status === 'closed') existing.externalActive=conversation.externalActive; continue; }
@@ -268,7 +269,7 @@ export class HarborEngine extends EventEmitter {
   }
   // Hosts in connection backoff are skipped: waiting on their SSH timeout would delay every other host's status.
   private async refreshMetadata(only?: string) {
-    const relevant=this.sessions.filter(s=>s.generation && (s.launcher==='codex'||s.launcher==='claude') );
+    const relevant=this.sessions.filter(s=>s.generation && isAgent(s.launcher));
     const connections=new Map(relevant.map(s=>[JSON.stringify(this.connection(s)),this.connection(s)]));
     await Promise.all([...connections].filter(([key,connection])=>(only===undefined||key===only)&&!this.transport.backingOff(connection)).map(async([key,connection])=>{
       const sessions=relevant.filter(s=>JSON.stringify(this.connection(s))===key);
@@ -277,7 +278,7 @@ export class HarborEngine extends EventEmitter {
         for(const session of sessions) {
           const meta=metadata[session.id]; if(!meta || meta.generation!==session.generation) continue;
           const previous=session.activity; const previousAt=session.activityAt;
-          if(meta.conversationId && /^[a-f0-9-]{36}$/i.test(meta.conversationId)) {session.conversationId=meta.conversationId;this.dropDuplicates(session);}
+          if(meta.conversationId && validConversationId(session.launcher as Agent, meta.conversationId)) {session.conversationId=meta.conversationId;this.dropDuplicates(session);}
           if(meta.hasMessages===true || (meta.hasMessages===false&&session.hasMessages!==true))session.hasMessages=meta.hasMessages;
           if(meta.resumable!==undefined) session.resumable=meta.resumable;
           const billing=cleanBilling(meta.billing&&{...meta.billing,limits:meta.limits});if(billing)this.chatBilling.set(session.id,billing);
@@ -331,10 +332,11 @@ printf 'HARBOR_SHELL=%s\n' "\${SHELL:-/bin/bash}"
 printf 'HARBOR_TMUX='; tmux -V 2>/dev/null || true
 printf 'HARBOR_CODEX='; command -v codex || true
 printf 'HARBOR_CLAUDE='; command -v claude || true
+printf 'HARBOR_OPENCODE='; command -v opencode || true
 `, { retry: true });
       const field = (key: string) => result.split('\n').find(line => line.startsWith(`HARBOR_${key}=`))?.split('=').slice(1).join('=') ?? '';
       const tmux = field('TMUX');
-      return { host, ok: !!tmux, home: field('HOME'), shell: field('SHELL'), tmux, codex: field('CODEX'), claude: field('CLAUDE'), error: tmux ? undefined : 'tmux is missing on this host. Install tmux, then check again.' };
+      return { host, ok: !!tmux, home: field('HOME'), shell: field('SHELL'), tmux, codex: field('CODEX'), claude: field('CLAUDE'), opencode: field('OPENCODE'), error: tmux ? undefined : 'tmux is missing on this host. Install tmux, then check again.' };
     } catch (error) { return { host, ok: false, error: (error as Error).message }; }
   }
   async create(input: CreateSession) {
@@ -363,8 +365,8 @@ printf 'HARBOR_CLAUDE='; command -v claude || true
     // A fork keeps the original's folder: agents file conversations by the folder they ran in.
     if (project && !forkOf) input = { ...input, cwd: project.cwd };
     const id = randomUUID(); const tmuxName = `harbor-${id}`; const generation = randomUUID();
-    const agent = input.launcher === 'codex' || input.launcher === 'claude';
-    const permissionMode=agent?validateMode(input.launcher,input.permissionMode??this.preferencesStore.value.agents[input.launcher as 'codex'|'claude']):undefined;
+    const agent = isAgent(input.launcher);
+    const permissionMode=agent?validateMode(input.launcher,input.permissionMode??this.preferencesStore.value.agents[input.launcher as Agent]):undefined;
     const launch = agent ? `python3 ${await this.bridge.ensure(connection)} run ${input.launcher} ${quote(id)} ${quote(generation)} --permission-mode ${quote(permissionMode!)}${forkOf ? ` --fork ${quote(forkOf.conversationId!)}` : ''}` : input.launcher === 'custom' ? input.command! : '';
     const variables = Object.entries(input.env ?? {}).map(([key, value]) => `${key}=${quote(value)}`).join(' ');
     const inner = `cd -- ${directory(input.cwd)} || exit 1\n${launch ? launch : 'exec "${SHELL:-/bin/bash}" -l'}`;
@@ -412,7 +414,7 @@ ${this.transport.tmux(['-f', '/dev/null', 'new-session', '-d', '-P', '-F', 'HARB
   // closing on the others. `force` (manual refresh, wake from sleep) also polls hosts that are backing off.
   async refresh(force = false) {
     if (this.disposed) return;
-    const watched = this.sessions.filter(s => s.status !== 'closed' || (s.generation && (s.launcher === 'codex' || s.launcher === 'claude')));
+    const watched = this.sessions.filter(s => s.status !== 'closed' || (s.generation && isAgent(s.launcher)));
     const connections = new Map(watched.map(session => [JSON.stringify(this.connection(session)), this.connection(session)]));
     await Promise.all([...connections].map(([key, host]) => this.refreshHost(key, host, force)));
   }
@@ -544,7 +546,7 @@ ${this.transport.tmux(['-f', '/dev/null', 'new-session', '-d', '-P', '-F', 'HARB
       const session = this.get(id);
 
       if (session.status === 'running' && !restart) return structuredClone(session);
-      const agent = session.launcher === 'codex' || session.launcher === 'claude';
+      const agent = isAgent(session.launcher);
       if (agent && !session.conversationId && (session.imported || !session.generation)) throw new Error('The conversation ID is missing; refresh the project history first.');
       if (restart) await this.closeInternal(session);
       const connection = this.connection(session); const generation = randomUUID();
@@ -555,7 +557,7 @@ ${this.transport.tmux(['-f', '/dev/null', 'new-session', '-d', '-P', '-F', 'HARB
         session.externalActive=false;
       }
       await this.transport.run(connection, this.transport.setup() + `if ${this.transport.tmux(['has-session','-t',`=${session.tmuxName}`])} 2>/dev/null; then ${this.transport.tmux(['kill-session','-t',`=${session.tmuxName}`])}; fi`);
-      const permissionMode=agent?validateMode(session.launcher,session.permissionMode??this.preferencesStore.value.agents[session.launcher as 'codex'|'claude']):undefined;
+      const permissionMode=agent?validateMode(session.launcher,session.permissionMode??this.preferencesStore.value.agents[session.launcher as Agent]):undefined;
       const launch = agent ? `python3 ${await this.bridge.ensure(connection)} run ${session.launcher} ${quote(id)} ${quote(generation)} --permission-mode ${quote(permissionMode!)}${session.conversationId && session.resumable !== false ? ` --resume ${quote(session.conversationId)}` : session.forkedFrom ? ` --fork ${quote(session.forkedFrom)}` : ''}` : session.launcher === 'custom' ? session.command : '';
       const inner = `cd -- ${directory(session.cwd)} || exit 1\n${launch || 'exec "${SHELL:-/bin/bash}" -l'}`;
       const command = this.transport.terminalCommand(`exec env ${unsetStripped} TERM=xterm-256color COLORTERM=truecolor "\${SHELL:-/bin/bash}" -lic ${quote(inner)}`);

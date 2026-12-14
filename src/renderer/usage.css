@@ -12,7 +12,7 @@
 .account-head strong{font-size:12px;font-weight:600;white-space:nowrap}
 .account-hosts{margin-left:auto;font-size:10px;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 .account-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;flex-shrink:0;background:#ffffff0d;color:#dce1e9}
-.account-badge.claude{background:#d9775722;color:#e7a184}.account-badge.codex{background:#ffffff12;color:#e6e9ee}
+.account-badge.claude{background:#d9775722;color:#e7a184}.account-badge.codex{background:#ffffff12;color:#e6e9ee}.account-badge.opencode{background:#ffffff12;color:#e6e9ee}
 .plan-tag{font-size:9px;font-weight:600;letter-spacing:.3px;border-radius:4px;padding:1px 5px;border:1px solid #3a414d;color:#b5bdc9;white-space:nowrap}
 .plan-tag.subscription{border-color:#2f5d4b;color:var(--mint);background:#23372e55}
 .plan-tag.unknown,.plan-tag.down{border-style:dashed;color:var(--muted)}

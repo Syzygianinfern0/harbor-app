@@ -114,7 +114,7 @@ test('a project hides from its right-click menu, comes back from the hidden list
     await menu('Beta');await page.getByRole('menuitem',{name:'Delete project…',exact:true}).click();
     const dialog=page.getByRole('alertdialog',{name:'Delete project Beta'});
     await expect(dialog).toContainText('Only Harbor\'s project entry is deleted');
-    await expect(dialog).toContainText('and its files are not touched');await expect(dialog).toContainText('Saved Codex and Claude conversations are kept');
+    await expect(dialog).toContainText('and its files are not touched');await expect(dialog).toContainText('Saved Codex, Claude Code and OpenCode conversations are kept');
     await expect(dialog).toContainText('No chats in this project are running');
     await expect(dialog.getByRole('button',{name:'Cancel',exact:true})).toBeFocused();
     await page.screenshot({path:'test-results/screenshots/sidebar-delete-project.png'});

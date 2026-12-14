@@ -32,9 +32,11 @@ test('browser shortcuts avoid ordinary terminal key combinations',()=>{
  assert.equal(tabShortcut({...key,metaKey:false}),undefined);
 });
 test('agent defaults migrate and modes reject incompatible or arbitrary flags',()=>{
- const old:any=defaultPreferences();delete old.agents;assert.deepEqual(validatePreferences(old).agents,{codex:'standard',claude:'standard'});
+ const old:any=defaultPreferences();delete old.agents;assert.deepEqual(validatePreferences(old).agents,{codex:'standard',claude:'standard',opencode:'standard'});
+ const beforeOpenCode:any=defaultPreferences();beforeOpenCode.agents={codex:'read-only',claude:'plan'};assert.deepEqual(validatePreferences(beforeOpenCode).agents,{codex:'read-only',claude:'plan',opencode:'standard'});
  const prefs=defaultPreferences();prefs.agents.codex='full-access';assert.equal(validatePreferences(prefs).agents.codex,'full-access');
- assert.throws(()=>validatePreferences({...prefs,agents:{codex:'plan',claude:'standard'}}),/permission mode/);
+ assert.throws(()=>validatePreferences({...prefs,agents:{codex:'plan',claude:'standard',opencode:'standard'}}),/permission mode/);
+ assert.throws(()=>validatePreferences({...prefs,agents:{codex:'standard',claude:'standard',opencode:'plan'}}),/permission mode/);
  assert.throws(()=>validateCreate({name:'Test',host:'local',cwd:'~',launcher:'shell',permissionMode:'full-access'}),/permission mode/);
 });
 test('new chats apply defaults and resumed chats retain their explicitly chosen mode',async()=>{
