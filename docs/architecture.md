@@ -34,6 +34,8 @@ Session/project state is stored atomically in `~/Library/Application Support/Har
 
 Tab groups, folding, colors and layout switches are kept in the app's local storage (`harbor.tabGroups`).
 
+**Uploading to hosts.** Harbor sends the bridge and the price catalog to a host as base64 in a heredoc on the script's stdin (`writeHarborFile` in `src/engine/bridge.ts`), never as a command-line argument: Linux rejects any single argument over 128 KiB, and the bridge is bigger than that. The file is written under a temporary name and renamed, so an interrupted upload never leaves a truncated `bridge-<hash>.py`.
+
 **Bridge version skew.** The Python bridge is installed on each host as a content-addressed `~/.local/share/harbor/bridge-<hash>.py` that is never deleted, and a running chat keeps calling the file that launched it for its whole life: its `run` wrapper (including the Codex limits monitor) and the Claude `hook` and `statusLine` commands baked into `--settings` at launch. After a Harbor update, chats that keep running still run the old bridge code, and nothing checks versions between them. So files that bridges of different versions write must stay compatible: chat `metadata.json`, `limits/*.json` and the usage caches. A change to the shape or meaning of one of these files either moves to a new versioned file that old bridges never write (as `limits/claude-v2.json` and `usage-cache-v7.json` did) or merges with what is already there in a way that tolerates older writers. It never just replaces what is there.
 
 ## Settings tab

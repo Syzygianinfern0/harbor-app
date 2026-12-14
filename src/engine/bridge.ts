@@ -6,6 +6,14 @@ import type { AgentPlan, ChatBilling, Connection, Conversation, Session, ChatPre
 import { cleanPlans } from '../shared/usagePlans';
 import { Transport, quote } from './transport';
 
+// Writes data to ~/.local/share/harbor/<filename> on the host. The bytes travel in a heredoc on the
+// script's stdin, never in argv: Linux rejects any single argument over 128 KiB (E2BIG), and the bridge is bigger.
+// The file is written beside its target and renamed, so an interrupted upload never leaves a truncated file under the final name.
+export function writeHarborFile(filename: string, data: Buffer) {
+  if (!/^[\w.-]+$/.test(filename)) throw new Error('Invalid Harbor file name.');
+  const encoded = data.toString('base64').replace(/.{1,76}/g, '$&\n');
+  return `python3 -c ${quote('import base64,os,pathlib,sys; p=pathlib.Path.home()/".local/share/harbor"/'+JSON.stringify(filename)+'; t=p.with_name(p.name+".tmp-"+str(os.getpid())); t.write_bytes(base64.b64decode(sys.stdin.read())); os.chmod(t,0o600); os.replace(t,p)')} <<'HARBOR_DATA'\n${encoded}HARBOR_DATA\n`;
+}
 export interface AgentMetadata { hasMessages?: boolean; attentionAt?: number; completedAt?: number; generation?: string; conversationId?: string; name?: string; activity?: Session['activity']; reason?: string; updatedAt?: number; resumable?: boolean; billing?: ChatBilling; limits?: LimitSnapshot }
 export class AgentBridge {
   private installed = new Map<string, Promise<string>>();
@@ -26,7 +34,7 @@ export class AgentBridge {
     const source = await readFile(file).catch(() => readFile(path.resolve('src/bridge/harbor_bridge.py')));
     const digest = createHash('sha256').update(source).digest('hex').slice(0,16);
     const target = `"$HOME/.local/share/harbor/bridge-${digest}.py"`;
-    await this.transport.run(connection, this.transport.setup() + `set -e\ncommand -v python3 >/dev/null || { echo 'Python 3 is required for agent integration on this host.' >&2; exit 1; }\numask 077\nmkdir -p "$HOME/.local/share/harbor"\npython3 -c ${quote('import base64,pathlib,os; p=pathlib.Path.home()/".local/share/harbor/bridge-'+digest+'.py"; p.write_bytes(base64.b64decode("'+source.toString('base64')+'")); os.chmod(p,0o600)')}\n`);
+    await this.transport.run(connection, this.transport.setup() + `set -e\ncommand -v python3 >/dev/null || { echo 'Python 3 is required for agent integration on this host.' >&2; exit 1; }\numask 077\nmkdir -p "$HOME/.local/share/harbor"\n${writeHarborFile('bridge-'+digest+'.py', source)}`);
     return target;
   }
   async metadata(connection: Connection, ids: string[]): Promise<Record<string,AgentMetadata>> {
@@ -50,7 +58,7 @@ export class AgentBridge {
     const data=Buffer.from(JSON.stringify(catalog));const digest=createHash('sha256').update(data).digest('hex').slice(0,16);
     const key=JSON.stringify(connection)+digest;const existing=this.prices.get(key);if(existing)return existing;
     const filename='prices-'+digest+'.json';
-    const task=this.transport.run(connection,this.transport.setup()+`python3 -c ${quote('import pathlib,base64,os; p=pathlib.Path.home()/".local/share/harbor"/'+JSON.stringify(filename)+'; p.write_bytes(base64.b64decode("'+data.toString('base64')+'")); os.chmod(p,0o600)')}`).then(()=>`"$HOME/.local/share/harbor/${filename}"`);
+    const task=this.transport.run(connection,this.transport.setup()+'umask 077\nmkdir -p "$HOME/.local/share/harbor"\n'+writeHarborFile(filename, data)).then(()=>`"$HOME/.local/share/harbor/${filename}"`);
     this.prices.set(key,task);task.catch(()=>this.prices.delete(key));return task;
   }
   async usage(connection: Connection, catalog?: PricingCatalog): Promise<{agents: AgentUsage[]}> {
