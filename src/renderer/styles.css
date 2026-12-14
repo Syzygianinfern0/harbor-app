@@ -123,7 +123,7 @@
 .chat-context-menu{position:fixed;right:auto;min-width:230px;z-index:50}
 .closed-chat-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;padding:50px;text-align:center;gap:21px;color:#81958b}
 .closed-chat-panel h2{font-size:23px;color:#dbe2e9}.closed-chat-panel p{font-size:12px;max-width:460px}.closed-chat-panel small{color:#637485;font-size:10px}
-.chat-modal .launcher-options{grid-template-columns:repeat(3,1fr)}
+.chat-modal .launcher-options{grid-template-columns:repeat(4,1fr)}
 .chat-project-label{font-size:14px!important;color:#b8d4c5!important}.chat-project-label small{display:block;margin-top:5px;overflow-wrap:anywhere}
 .rename-modal{width:460px}.rename-modal .modal-heading{margin-bottom:24px}
 .project-modal>p{margin:16px 0 25px}

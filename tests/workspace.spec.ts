@@ -56,7 +56,7 @@ test('agent defaults populate new chats, explicit mode overrides, fresh empty ch
  const fixtureData=await fixture();const app=await fixtureData.launch();const page=await app.firstWindow();
  try {
   await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('navigation',{name:'Settings categories'}).getByRole('button',{name:'Agents',exact:true}).click();
-  await page.getByLabel('Codex permission mode',{exact:true}).selectOption('full-access');await page.getByLabel('Claude Code permission mode',{exact:true}).selectOption('accept-edits');await expect.poll(async()=>(await page.evaluate(()=>window.harbor.snapshot())).preferences.agents).toEqual({codex:'full-access',claude:'accept-edits'});
+  await page.getByLabel('Codex permission mode',{exact:true}).selectOption('full-access');await page.getByLabel('Claude Code permission mode',{exact:true}).selectOption('accept-edits');await expect.poll(async()=>(await page.evaluate(()=>window.harbor.snapshot())).preferences.agents).toEqual({codex:'full-access',claude:'accept-edits',opencode:'standard'});
   await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('harbor:create');ipcMain.handle('harbor:create',async(_event,input)=>{(globalThis as any).createdInput=input;return {id:'fresh',name:'Fresh chat',status:'running',hasMessages:false,launcher:input.launcher,projectId:input.projectId,cwd:input.cwd};});});
   await page.getByRole('button',{name:'New chat in Workspace test',exact:true}).click();await expect(page.getByLabel('Permission mode',{exact:true})).toHaveValue('full-access');
   await page.getByRole('button',{name:'Claude Code',exact:true}).click();await expect(page.getByLabel('Permission mode',{exact:true})).toHaveValue('accept-edits');
@@ -98,11 +98,12 @@ test('refresh, keyboard creation, middle close, and dialog project management',a
   await expect(page.locator('.sidebar .chat-row')).toHaveCount(5);
   await app.evaluate(({ipcMain})=>{ipcMain.removeHandler('harbor:create');ipcMain.handle('harbor:create',(_event,input)=>{(globalThis as any).createdInput=input;return {id:'new',...input};});});
   await page.keyboard.press('Meta+n');await expect(page.getByLabel('Chat name',{exact:true})).toBeFocused();await page.keyboard.press('Enter');await expect(page.getByRole('dialog')).toHaveCount(0);expect(await app.evaluate(()=>(globalThis as any).createdInput.launcher)).toBe('codex');
-  await page.keyboard.press('Meta+n');const chatDialog=page.getByRole('dialog',{name:'New chat',exact:true});await expect(chatDialog.locator('.launcher-options kbd')).toHaveText(['⌘1','⌘2','⌘3']);
+  await page.keyboard.press('Meta+n');const chatDialog=page.getByRole('dialog',{name:'New chat',exact:true});await expect(chatDialog.locator('.launcher-options kbd')).toHaveText(['⌘1','⌘2','⌘3','⌘4']);
   await page.keyboard.press('Meta+2');await expect(page.getByRole('button',{name:'Claude Code',exact:true})).toHaveClass('selected');await expect(page.getByLabel('Chat name',{exact:true})).toBeFocused();
-  await page.keyboard.press('Meta+3');await expect(page.getByRole('button',{name:'Terminal',exact:true})).toHaveClass('selected');
+  await page.keyboard.press('Meta+3');await expect(page.getByRole('button',{name:'OpenCode',exact:true})).toHaveClass('selected');
+  await page.keyboard.press('Meta+4');await expect(page.getByRole('button',{name:'Terminal',exact:true})).toHaveClass('selected');
   await page.keyboard.press('Meta+1');await expect(page.getByRole('button',{name:'Codex',exact:true})).toHaveClass('selected');
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('harbor:tab-shortcut',3));await expect(page.getByRole('button',{name:'Terminal',exact:true})).toHaveClass('selected');
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('harbor:tab-shortcut',4));await expect(page.getByRole('button',{name:'Terminal',exact:true})).toHaveClass('selected');
   await page.keyboard.press('Meta+9');await expect(page.getByRole('button',{name:'Terminal',exact:true})).toHaveClass('selected');
   await page.keyboard.press('Enter');await expect(page.getByRole('dialog')).toHaveCount(0);expect(await app.evaluate(()=>(globalThis as any).createdInput.launcher)).toBe('shell');
   await page.locator('.sidebar .chat-row').first().click();await expect(page.locator('[data-tab-id="chat-0"]')).toBeVisible();await page.locator('[data-tab-id="chat-0"] button').first().click({button:'middle'});await expect(page.locator('[data-tab-id="chat-0"]')).toHaveCount(0);

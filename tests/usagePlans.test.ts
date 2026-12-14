@@ -8,7 +8,7 @@ import type { AgentUsage, HostUsage, UsageLimits } from '../src/shared/types';
 const now = 1_900_000_000_000; const sec = now / 1000;
 const cost = (usd: number) => ({ usd, estimated: 1, recorded: 0, unpriced: 0, models: [], days: [] });
 const tokens = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
-const agentUsage = (agent: 'codex' | 'claude', day: number): AgentUsage => ({ agent, sessions: 2, recordedSessions: 2, periods: { day: { tokens, sessions: 1, cost: cost(day) }, week: { tokens, sessions: 2, cost: cost(day * 5) }, month: { tokens, sessions: 2, cost: cost(day * 20) } } });
+const agentUsage = (agent: AgentUsage['agent'], day: number): AgentUsage => ({ agent, sessions: 2, recordedSessions: 2, periods: { day: { tokens, sessions: 1, cost: cost(day) }, week: { tokens, sessions: 2, cost: cost(day * 5) }, month: { tokens, sessions: 2, cost: cost(day * 20) } } });
 const local = JSON.stringify('local'); const devbox = JSON.stringify({ target: 'devbox' });
 const usage: HostUsage[] = [
   { hostId: local, hostLabel: 'This Mac', checkedAt: '', agents: [agentUsage('claude', 1), agentUsage('codex', 0.5)] },
@@ -30,6 +30,21 @@ test('one account per sign-in across hosts; API keys stay per host', () => {
   assert.equal(codex.limits?.at, sec - 5, 'newest snapshot across hosts wins');
   assert.equal(codex.cost.week.usd, 3.75, 'API-equivalent value sums both hosts');
   assert.equal(accounts[2].cost.day.usd, 2.1);
+});
+
+test('OpenCode shows as a per-reply cost account wherever it was used, never as a plan', () => {
+  const withOpenCode: HostUsage[] = [{ ...usage[0], agents: [...usage[0].agents, agentUsage('opencode', 0.4)] }, usage[1]];
+  const accounts = buildAccounts(withOpenCode, limits);
+  const opencode = accounts.filter(a => a.agent === 'opencode');
+  assert.deepEqual(opencode.map(a => [a.kind, a.plan, a.hosts.map(h => h.label).join(',')]), [['api', 'Recorded cost', 'This Mac']]);
+  assert.equal(opencode[0].cost.day.usd, 0.4);
+  assert.equal(chatPlan({ id: 'chat', launcher: 'opencode', host: 'local' }, limits, accounts, now), undefined);
+  assert.ok(!cleanPlans({ agents: [{ agent: 'opencode', mode: 'api' }] }).length, 'bridges report no OpenCode plan');
+  const unused: HostUsage[] = [{ ...usage[0], agents: [...usage[0].agents, { ...agentUsage('opencode', 0), sessions: 0 }] }];
+  assert.ok(!buildAccounts(unused, limits).some(a => a.agent === 'opencode'), 'hidden where it was never used');
+  assert.equal(footerSummary(buildAccounts(withOpenCode, limits), now).spend?.usd, 2.1 + 0.4, 'paid OpenCode replies count toward 24-hour spend');
+  const free: HostUsage[] = [{ ...usage[0], agents: [...usage[0].agents, agentUsage('opencode', 0)] }];
+  assert.equal(footerSummary(buildAccounts(free, { chats: {}, hosts: [limits.hosts[0]] }), now).spend, undefined, 'OpenCode at $0 adds no spend to a subscription-only footer');
 });
 
 test('footer shows the tightest window and adds API spend only when an account pays per token', () => {

@@ -33,6 +33,22 @@ test('standalone Codex updates the active symlink target without invoking npm or
   await assert.rejects(promisify(execFile)('/bin/bash',['--noprofile','--norc','-c',agentUpdateScript('codex')],{env}),/Unsupported installation path/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('OpenCode updates through Homebrew when brew owns it, otherwise through its own upgrade command',async()=>{
+ const dir=await mkdtemp(path.join(tmpdir(),'harbor-opencode-'));
+ try {
+  const bin=path.join(dir,'bin'),cellar=path.join(dir,'Cellar/opencode/2.5.1/bin'),log=path.join(dir,'invoked');
+  await mkdir(bin);await mkdir(cellar,{recursive:true});
+  const record='#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >> "$UPDATE_TEST_LOG"\n';
+  await writeFile(path.join(cellar,'opencode'),record,{mode:0o755});await writeFile(path.join(bin,'brew'),record,{mode:0o755});await writeFile(path.join(bin,'npm'),'#!/bin/sh\nexit 97\n',{mode:0o755});
+  await symlink(path.join(cellar,'opencode'),path.join(bin,'opencode'));
+  const env={...process.env,PATH:`${bin}:/usr/bin:/bin`,UPDATE_TEST_LOG:log};
+  await promisify(execFile)('/bin/bash',['--noprofile','--norc','-c',agentUpdateScript('opencode')],{env});
+  assert.equal(await readFile(log,'utf8'),'brew upgrade opencode\n');
+  await rm(path.join(bin,'opencode'));await writeFile(path.join(bin,'opencode'),record,{mode:0o755});await rm(log);
+  await promisify(execFile)('/bin/bash',['--noprofile','--norc','-c',agentUpdateScript('opencode')],{env});
+  assert.equal(await readFile(log,'utf8'),'opencode upgrade\n');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
 test('updates run once, use the original connection, and propagate failures without retry',async()=>{
  const transport=new Transport();let calls=0;
  transport.run=async(host,script,options)=>{calls++;assert.deepEqual(host,{target:'remote'});assert.equal(options?.retry,undefined);assert.equal(options?.timeout,180000);assert.match(script,/npm install -g @openai\/codex@latest/);assert.match(script,/Unsupported installation path/);throw new Error('connection lost');};

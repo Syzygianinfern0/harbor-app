@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Bell, Check, Download, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { AgentUpdate, AgentUpdateState, Preferences } from '../shared/types';
+import { AGENT_NAMES } from '../shared/agents';
 
 export function NotificationPreferences({value,onChange}:{value:Preferences['notifications'];onChange:(value:Preferences['notifications'])=>void}) {
   const [message,setMessage]=useState('');const [testing,setTesting]=useState(false);
@@ -42,7 +43,7 @@ export function UpdatePreferences() {
     catch(error){setError((error as Error).message);}finally{setRequesting(false);}
   };
   const statusLabel=(u:AgentUpdate)=>u.status==='available'?'Update available':u.status==='current'?'Up to date':u.status==='missing'?'Not installed':'Unable to check';
-  const agentName=(u:AgentUpdate)=>u.agent==='codex'?'Codex':'Claude Code';
+  const agentName=(u:AgentUpdate)=>AGENT_NAMES[u.agent];
   return <section className="updates-preferences" data-setting="agents">
     <div className="updates-heading"><div><h3>Agents on your machines</h3><p>Checks automatically each day, including when Harbor starts or wakes.{(state.checkedAt||updates[0])&&` Last checked ${new Date(state.checkedAt||updates[0].checkedAt).toLocaleString()}.`}</p></div>
       <div className="updates-actions"><button className="secondary-button" disabled={busy} onClick={()=>void check()}>{state.checking?<LoaderCircle className="spin" size={14}/>:<RefreshCw size={14}/>}Check for updates</button><button className="primary-button" disabled={busy||!available} onClick={()=>void updateAll()}>{state.updatingAll?<LoaderCircle className="spin" size={14}/>:<Download size={14}/>}Update all{available?` (${available})`:''}</button></div></div>

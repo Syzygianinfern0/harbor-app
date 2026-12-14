@@ -17,17 +17,19 @@ for (const host of ['local', ...(process.env.HARBOR_TEST_SSH ? [process.env.HARB
     }
 
   try {
-    for (const launcher of ['codex', 'claude'] as const) {
+    // OpenCode is optional: checked only where it is installed.
+    const launchers: ('codex' | 'claude' | 'opencode')[] = ['codex', 'claude', ...((await engine.diagnose(host)).opencode ? ['opencode' as const] : [])];
+    for (const launcher of launchers) {
       let output = '';
       const session = await engine.create({ name: `${launcher} startup check`, host, cwd: host === 'local' ? process.cwd() : '~/harbor-smoke-test-20260916', launcher });
       const listener = (event: { id: string; type: string; data: string }) => { if (event.id === session.id && event.type === 'data') output += Buffer.from(event.data, 'base64').toString(); };
       engine.on('terminal', listener);
       await engine.attach(session.id, 110, 32);
       const start = Date.now();
-      while (Date.now() - start < 12000 && !/Codex|Claude Code|trust this|trust the|trust.*folder|workspace.*trust/i.test(output)) await new Promise(resolve => setTimeout(resolve, 250));
+      while (Date.now() - start < 12000 && !/Codex|Claude Code|Ask anything|trust this|trust the|trust.*folder|workspace.*trust/i.test(output)) await new Promise(resolve => setTimeout(resolve, 250));
       await engine.refresh();
       const state = engine.snapshot().sessions.find(s => s.id === session.id)!;
-      const result = { host, launcher, status: state.status, startupScreen: /Codex|Claude Code|trust this|trust the|trust.*folder|workspace.*trust/i.test(output), bytes: output.length, process: state.detail };
+      const result = { host, launcher, status: state.status, startupScreen: /Codex|Claude Code|Ask anything|trust this|trust the|trust.*folder|workspace.*trust/i.test(output), bytes: output.length, process: state.detail };
       console.log(JSON.stringify(result));
       if (state.status !== 'running' || !result.startupScreen) process.exitCode = 1;
       await engine.terminate(session.id);

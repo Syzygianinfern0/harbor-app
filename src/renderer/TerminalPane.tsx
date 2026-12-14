@@ -10,6 +10,7 @@ import type { Preferences, Session } from '../shared/types';
 import '@xterm/xterm/css/xterm.css';
 import { terminalColors } from '../shared/terminalTheme';
 import { osc52Text } from '../shared/osc52';
+import { isAgent } from '../shared/agents';
 import { measureGlyphsExactly } from './terminalGlyphs';
 
 export function TerminalPane({ session, onClose, onReconnect, report, preferences, reconnectKey = 0, showHeader = false, active = true }: { session: Session; onClose?: () => void; onReconnect?: () => void; report: (message: string) => void; preferences: Preferences['terminal']; reconnectKey?: number; showHeader?: boolean; active?: boolean }) {
@@ -100,7 +101,7 @@ export function TerminalPane({ session, onClose, onReconnect, report, preference
     terminal.attachCustomKeyEventHandler(event => {
       if (document.querySelector('[aria-modal="true"]')) return false;
       // Agents read modified Enter as CSI u (Shift = newline, Ctrl = distinct Ctrl+Enter); xterm would send a bare CR.
-      if (event.key==='Enter' && event.shiftKey!==event.ctrlKey && !event.metaKey && !event.altKey && (session.launcher==='codex'||session.launcher==='claude')) {
+      if (event.key==='Enter' && event.shiftKey!==event.ctrlKey && !event.metaKey && !event.altKey && isAgent(session.launcher)) {
         event.preventDefault();
         if(event.type==='keydown' && connected) inputQueue=inputQueue.then(()=>window.harbor.input(session.id,event.ctrlKey?'\x1b[13;5u':'\x1b[13;2u')).catch(err=>reportRef.current(err.message));
         return false;

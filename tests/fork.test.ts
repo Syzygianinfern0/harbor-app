@@ -24,12 +24,14 @@ async function fakeEngine() {
 test('fork eligibility explains missing, starting, empty and invalid conversations',()=>{
  const base={launcher:'claude',conversationId:SOURCE,resumable:true,hasMessages:true,status:'running',activity:'idle'} as const;
  assert.equal(forkBlocker(base),undefined);assert.equal(forkBlocker({...base,resumable:undefined,hasMessages:undefined,status:'closed',activity:'closed'}),undefined);
- assert.match(forkBlocker({...base,launcher:'shell'})!,/Only Codex and Claude Code/);
+ assert.match(forkBlocker({...base,launcher:'shell'})!,/Only agent chats/);
  assert.match(forkBlocker({...base,conversationId:undefined,activity:'starting'})!,/still starting/);
  assert.match(forkBlocker({...base,resumable:false,activity:'starting'})!,/still starting/);
  assert.match(forkBlocker({...base,conversationId:undefined,status:'closed',activity:'closed'})!,/no saved conversation/);
  assert.match(forkBlocker({...base,hasMessages:false})!,/no saved conversation/);
  assert.match(forkBlocker({...base,conversationId:'../../etc'})!,/invalid/);
+ assert.equal(forkBlocker({...base,launcher:'opencode',conversationId:'ses_d8d6cc005ffeParentSession1'}),undefined);
+ assert.match(forkBlocker({...base,launcher:'opencode'})!,/invalid/);
  assert.equal(forkName('Fix SSH reattach'),'Fix SSH reattach (fork)');assert.equal(forkName('x'.repeat(100)).length,100);
 });
 
@@ -64,7 +66,7 @@ test('forking launches a new chat from the original conversation, in its folder,
 
 test('fork refuses shells, missing conversations and chats that are changing state; SSH forks use the original connection',async()=>{
  const {engine,calls,sessions}=await fakeEngine();
- const shell=await engine.create({name:'New terminal',host:'local',cwd:'~',launcher:'shell'});await assert.rejects(engine.fork(shell.id),/Only Codex and Claude Code/);
+ const shell=await engine.create({name:'New terminal',host:'local',cwd:'~',launcher:'shell'});await assert.rejects(engine.fork(shell.id),/Only agent chats/);
  const codex=await engine.create({name:'Plain',host:'local',cwd:'~',launcher:'codex'});Object.assign(sessions().find(s=>s.id===codex.id)!,{status:'closed',activity:'closed'});
  await assert.rejects(engine.fork(codex.id),/no saved conversation yet/);
  await assert.rejects(engine.fork('missing'),/Session not found/);

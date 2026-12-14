@@ -1,9 +1,9 @@
+import { AGENTS, type Agent } from './agents';
 import type { AgentPlan, BillingMode, ChatBilling, Connection, CostAmount, HostPlans, HostUsage, LimitSnapshot, LimitWindow, UsageLimits, UsagePeriod } from './types';
 
 // Plan-aware usage: limits belong to an account, so a subscription signed in on several hosts is one meter.
 // Money is shown only where it is spent per token (API keys), or as a labelled estimate when the plan is unknown.
 
-type Agent = 'codex' | 'claude';
 export type AccountKind = 'subscription' | 'api' | 'unknown' | 'down';
 export interface UsageHost { id: string; label: string }
 export interface UsageAccount {
@@ -21,8 +21,7 @@ const add = (a: CostAmount, b?: CostAmount): CostAmount => b ? { usd: a.usd + b.
 const finite = (value: unknown, min = 0, max = Infinity): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const text = (value: unknown, max = 40) => typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined;
 export const hostKey = (connection: Connection) => JSON.stringify(connection);
-export const AGENT_NAMES: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex' };
-export const SHORT_NAMES: Record<Agent, string> = { claude: 'Claude', codex: 'Codex' };
+export { AGENT_NAMES, SHORT_NAMES } from './agents';
 
 /** Bridge output is data from another machine: keep only well-formed fields. */
 export function cleanLimits(value: unknown): LimitSnapshot | undefined {
@@ -89,17 +88,18 @@ export function buildAccounts(hosts: HostUsage[] | undefined, limits: UsageLimit
       accounts.set('down@' + id, { key: 'down@' + id, kind: 'down', hosts: [{ id, label }], cost: { day: blank(), week: blank(), month: blank() }, costAvailable: false, partial: true, error: host?.error ?? spent?.error });
       continue;
     }
-    for (const agent of ['claude', 'codex'] as const) {
+    for (const agent of AGENTS) {
       const plan = host?.agents.find(a => a.agent === agent);
       const agentUsage = spent?.agents.find(a => a.agent === agent);
       const used = !!agentUsage && (agentUsage.sessions > 0 || PERIODS.some(p => (agentUsage.periods[p]?.cost?.usd ?? 0) > 0));
-      const kind: AccountKind = plan?.mode ?? 'unknown';
+      // OpenCode has no plan of its own: it records what each reply cost with whichever provider served it.
+      const kind: AccountKind = agent === 'opencode' ? 'api' : plan?.mode ?? 'unknown';
       // An agent that is neither signed in nor used on this host is not shown.
-      if (kind === 'unknown' && !used) continue;
+      if ((kind === 'unknown' || agent === 'opencode') && !used) continue;
       const key = plan?.account && kind !== 'api' ? `${agent}:${plan.account}` : `${agent}:${kind}@${id}`;
       const account = accounts.get(key) ?? { key, kind, agent, hosts: [], cost: { day: blank(), week: blank(), month: blank() }, costAvailable: false, partial: false };
       if (!account.hosts.some(h => h.id === id)) account.hosts.push({ id, label });
-      account.plan = account.plan ?? plan?.plan;
+      account.plan = account.plan ?? plan?.plan ?? (agent === 'opencode' ? 'Recorded cost' : undefined);
       account.limits = mergeLimits(account.limits, plan?.limits);
       if (agentUsage && !spent?.error) {
         for (const period of PERIODS) account.cost[period] = add(account.cost[period], agentUsage.periods[period]?.cost);
@@ -122,7 +122,8 @@ export function footerSummary(accounts: UsageAccount[], now = Date.now()): Foote
     const window = tightest(currentWindows(account.limits, now));
     if (window && (!worst || window.usedPercent > worst.window.usedPercent)) worst = { account, window };
   }
-  const paying = accounts.filter(a => a.kind === 'api' || a.kind === 'unknown');
+  // OpenCode that cost nothing this month (local models, free tiers) adds no spend to show.
+  const paying = accounts.filter(a => (a.kind === 'api' || a.kind === 'unknown') && !(a.agent === 'opencode' && !a.cost.month.usd));
   return {
     worst, spend: paying.length ? paying.reduce((total, a) => add(total, a.cost.day), blank()) : undefined,
     estimate: paying.some(a => a.kind === 'unknown'),
@@ -133,7 +134,7 @@ export function footerSummary(accounts: UsageAccount[], now = Date.now()): Foote
 
 /** A chat's own billing: what it reported, else its host's default for that agent. */
 export function chatPlan(session: { id: string; launcher: string; host: string; connection?: Connection }, limits: UsageLimits | undefined, accounts: UsageAccount[], now = Date.now()): ChatPlan | undefined {
-  if (session.launcher !== 'codex' && session.launcher !== 'claude') return undefined;
+  if (session.launcher !== 'codex' && session.launcher !== 'claude') return undefined; // OpenCode chats have no plan limits
   const agent = session.launcher; const id = hostKey(session.connection ?? session.host);
   const billing = limits?.chats[session.id];
   const fallback = limits?.hosts.find(h => h.hostId === id)?.agents.find(a => a.agent === agent);
@@ -179,7 +180,7 @@ export const isStale = (limits: LimitSnapshot | undefined, now = Date.now()) => 
 /** Staleness per window: each window carries when it was read (currentWindows fills it in). */
 export const windowStale = (window: LimitWindow | undefined, now = Date.now()) => !!window?.at && now - window.at * 1000 > STALE_AFTER_MS;
 /** When each agent's limits refresh on their own. */
-export const STALE_HINT: Record<Agent, string> = { claude: 'Updates when a Claude chat replies', codex: 'Updates when a Codex chat runs' };
+export const STALE_HINT: Record<Agent, string> = { claude: 'Updates when a Claude chat replies', codex: 'Updates when a Codex chat runs', opencode: 'Updates when an OpenCode chat replies' };
 /** "≥26% used" for a stale reading (a window that has reset since reads ≥0%). */
 export const staleUsedText = (window: LimitWindow) => `≥${Math.round(window.usedPercent)}% used`;
 export const asOfText = (at: number, now = Date.now()) => `as of ${agoText(at, now)}`;

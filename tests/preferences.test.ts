@@ -65,7 +65,7 @@ test('section updates merge with the latest saved preferences, even when they ov
   const store = new PreferencesStore(directory); await store.load();
   const base = defaultPreferences();
   // Each starts from the same stale copy; none may undo another.
-  await Promise.all([store.update({ notifications: { ...base.notifications, sound: false } }), store.update({ terminal: { ...base.terminal, fontSize: 17 } }), store.update({ agents: { codex: 'full-access', claude: 'plan' } })]);
+  await Promise.all([store.update({ notifications: { ...base.notifications, sound: false } }), store.update({ terminal: { ...base.terminal, fontSize: 17 } }), store.update({ agents: { codex: 'full-access', claude: 'plan', opencode: 'full-access' } })]);
   assert.equal(store.value.notifications.sound, false); assert.equal(store.value.terminal.fontSize, 17); assert.equal(store.value.agents.claude, 'plan');
   const reloaded = new PreferencesStore(directory); await reloaded.load();
   assert.deepEqual(reloaded.value, store.value);

@@ -159,7 +159,7 @@ test('changes save as you go, merged per section; remote connection fields wait 
     const test=editor.getByRole('button',{name:'Test connection',exact:true});await expect(test).toBeDisabled();
     await editor.getByLabel('Display name',{exact:true}).fill('devbox');await editor.getByLabel('SSH alias or address',{exact:true}).fill('devbox.example.invalid');
     expect((await test.boundingBox())!.y).toBeLessThan((await editor.getByLabel('Display name',{exact:true}).boundingBox())!.y);
-    await test.click();await expect(editor.getByRole('status').filter({hasText:'Connected'})).toHaveText('Connected · tmux 3.4 · Codex available · Claude Code not found');
+    await test.click();await expect(editor.getByRole('status').filter({hasText:'Connected'})).toHaveText('Connected · tmux 3.4 · Codex available · Claude Code not found · OpenCode not found');
     expect((await prefs(page)).hosts).toHaveLength(1);
     await page.screenshot({path:'test-results/screenshots/settings-remote-draft.png'});
     await bar.getByRole('button',{name:'Save',exact:true}).click();await expect(bar).toHaveCount(0);
