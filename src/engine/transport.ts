@@ -114,7 +114,24 @@ export class Transport {
   }
   setup() {
     // Same PATH on every operation; login-shell startup output cannot pollute the protocol.
-    return 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\nunset TMUX TMUX_PANE NO_COLOR FORCE_COLOR CLICOLOR CLICOLOR_FORCE\nexport TERM=xterm-256color COLORTERM=truecolor\n';
+    return 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\nunset TMUX TMUX_PANE NO_COLOR FORCE_COLOR CLICOLOR CLICOLOR_FORCE\nexport TERM=xterm-256color COLORTERM=truecolor\n' + this.resolveTmux();
+  }
+  // Talk to a running server with the tmux binary that started it. When a host installs a different tmux ahead of
+  // it in PATH (say 3.8 in /usr/local/bin over a 3.2 server), the newer client's control-mode attach is refused
+  // with a bare %exit and then hangs, so chats could not be opened until the server restarted, which would end them.
+  // Plain commands still work across versions, so the server's own `#{pid}` finds its executable; with no server
+  // yet, or no way to find its binary, PATH's tmux is used. Linux has /proc (whose exe link also covers a binary
+  // replaced in place); macOS has no /proc, and lsof's first txt entry is the executable (a Homebrew Cellar path).
+  private resolveTmux() {
+    return `harbor_tmux=tmux
+if harbor_pid=$(tmux -L ${quote(this.socket)} display-message -p '#{pid}' 2>/dev/null) && [ -n "$harbor_pid" ]; then
+  harbor_exe=$(readlink "/proc/$harbor_pid/exe" 2>/dev/null || lsof -a -p "$harbor_pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+  case "$harbor_exe" in
+    /*) if [ -x "$harbor_exe" ]; then harbor_tmux=$harbor_exe; elif [ -x "/proc/$harbor_pid/exe" ]; then harbor_tmux=/proc/$harbor_pid/exe; fi ;;
+  esac
+fi
+unset harbor_pid harbor_exe
+`;
   }
   private receiver(host: Connection, script: string) {
     return host === 'local'
@@ -140,12 +157,14 @@ export class Transport {
     try { await Promise.all([collect(receiver, archive.stdout, 10 * 60 * 1000), packed]); }
     catch (error) { archive.kill(); receiver.kill(); throw error; }
   }
-  tmux(args: string[]) { return ['tmux', '-L', this.socket, ...args].map(quote).join(' '); }
+  // After setup(), $harbor_tmux is the running server's binary; without it, PATH's tmux.
+  tmux(args: string[]) { return ['"${harbor_tmux:-tmux}"', ...['-L', this.socket, ...args].map(quote)].join(' '); }
   terminalCommand(command: string) {
     // Set defaults inside the new pane, before its app can query OSC 10/11.
     // This also works while detached and on tmux versions without color reports.
+    // It runs in the pane, outside setup(), so it uses PATH's tmux; select-pane works across client and server versions.
     const style = `fg=${terminalColors.foreground},bg=${terminalColors.background}`;
-    return `${this.tmux(['select-pane', '-P', style])} -t "$TMUX_PANE" || exit 1\n${command}`;
+    return `${['tmux', '-L', this.socket, 'select-pane', '-P', style].map(quote).join(' ')} -t "$TMUX_PANE" || exit 1\n${command}`;
   }
   async control(host: Connection, name: string) {
     await this.init();
